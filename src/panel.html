@@ -1,0 +1,1472 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>多莉看盘</title>
+    <style>
+      :root {
+        --bg: var(--orca-bg, #14161a);
+        --bg-elevated: var(--orca-surface, #1c1f26);
+        --bg-hover: rgba(255, 255, 255, 0.05);
+        --border: var(--orca-border, rgba(255, 255, 255, 0.08));
+        --fg: var(--orca-fg, #d8dde6);
+        --fg-muted: var(--orca-fg-muted, #86909c);
+        --accent: var(--orca-accent, #5b8ff9);
+        --stealth-color: #7c828d;
+        --up-color: #f05252;
+        --down-color: #22c55e;
+        --flat-color: #8b949e;
+        --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      }
+
+      [data-theme="light"] {
+        --bg: var(--orca-bg, #f7f8fa);
+        --bg-elevated: var(--orca-surface, #ffffff);
+        --bg-hover: rgba(0, 0, 0, 0.04);
+        --border: var(--orca-border, rgba(0, 0, 0, 0.1));
+        --fg: var(--orca-fg, #1f2329);
+        --fg-muted: var(--orca-fg-muted, #646a73);
+      }
+
+      /* 摸鱼模式：继承主人 LeekFund #464646 低饱和度单色风格 */
+      body[data-mode="stealth"] {
+        --up-color: var(--stealth-color, #6f757e);
+        --down-color: var(--stealth-color, #6f757e);
+        --flat-color: var(--stealth-color, #6f757e);
+        --fg: var(--stealth-color, #7a808a);
+        --fg-muted: #585d66;
+      }
+
+      /* 极简隐蔽模式：进一步降低存在感 */
+      body[data-mode="minimal"] {
+        --up-color: #6b7280;
+        --down-color: #6b7280;
+        --flat-color: #555b66;
+        --fg: #707782;
+        --fg-muted: #505660;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: var(--font-sans);
+        font-size: 12px;
+        line-height: 1.4;
+        overflow: hidden;
+        user-select: none;
+      }
+
+      .app {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        width: 100%;
+      }
+
+      /* 顶部工具栏 */
+      .toolbar {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 8px 6px;
+        border-bottom: 1px solid var(--border);
+        background: var(--bg-elevated);
+        flex-shrink: 0;
+      }
+
+      .toolbar-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .search-input {
+        flex: 1;
+        min-width: 0;
+        height: 24px;
+        padding: 0 7px;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--bg);
+        color: var(--fg);
+        font-size: 11px;
+        outline: none;
+      }
+
+      .search-input:focus {
+        border-color: var(--accent);
+      }
+
+      .select-sort {
+        height: 24px;
+        padding: 0 4px;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--bg);
+        color: var(--fg);
+        font-size: 11px;
+        outline: none;
+      }
+
+      .icon-btn {
+        height: 24px;
+        padding: 0 7px;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--bg);
+        color: var(--fg);
+        font-size: 11px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        white-space: nowrap;
+      }
+
+      .icon-btn:hover {
+        background: var(--bg-hover);
+      }
+
+      .icon-btn.active {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      /* Tabs */
+      .tabs-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 4px 8px;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+
+      .tabs {
+        display: flex;
+        gap: 4px;
+      }
+
+      .tab-btn {
+        border: none;
+        background: transparent;
+        color: var(--fg-muted);
+        padding: 3px 8px;
+        border-radius: 4px;
+        font-size: 11px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .tab-btn:hover {
+        background: var(--bg-hover);
+        color: var(--fg);
+      }
+
+      .tab-btn.active {
+        background: var(--bg-hover);
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      .badge {
+        font-size: 10px;
+        padding: 0 4px;
+        border-radius: 8px;
+        background: rgba(128, 128, 128, 0.2);
+        color: var(--fg-muted);
+        font-family: var(--font-mono);
+      }
+
+      .status-meta {
+        font-size: 10px;
+        color: var(--fg-muted);
+        font-family: var(--font-mono);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* 添加自选股折叠条 */
+      .add-bar {
+        display: none;
+        padding: 6px 8px;
+        gap: 6px;
+        border-bottom: 1px solid var(--border);
+        background: var(--bg-elevated);
+        flex-shrink: 0;
+      }
+
+      .add-bar.open {
+        display: flex;
+      }
+
+      /* Toast 消息条 */
+      .toast {
+        display: none;
+        padding: 4px 8px;
+        font-size: 11px;
+        background: var(--bg-elevated);
+        border-bottom: 1px solid var(--border);
+        color: var(--fg-muted);
+        flex-shrink: 0;
+      }
+
+      .toast.show {
+        display: block;
+      }
+
+      /* 主滚动内容区 */
+      .content {
+        flex: 1;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding: 2px 0;
+      }
+
+      /* 紧凑股票行（复刻 LeekFund 高密度体验） */
+      .stock-row {
+        display: grid;
+        grid-template-columns: 14px 58px 56px 1fr auto;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 8px;
+        cursor: pointer;
+        border-bottom: 1px solid transparent;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .stock-row:hover {
+        background: var(--bg-hover);
+      }
+
+      .stock-row.selected {
+        background: var(--bg-hover);
+        border-left: 2px solid var(--accent);
+        padding-left: 6px;
+      }
+
+      .arrow {
+        font-size: 9px;
+        text-align: center;
+      }
+
+      .pct {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 500;
+        text-align: right;
+      }
+
+      .price {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        text-align: right;
+        color: var(--fg);
+      }
+
+      body[data-mode="minimal"] .price {
+        display: none;
+      }
+
+      body[data-mode="minimal"] .stock-row {
+        grid-template-columns: 14px 58px 1fr auto;
+      }
+
+      .up {
+        color: var(--up-color);
+      }
+
+      .down {
+        color: var(--down-color);
+      }
+
+      .flat {
+        color: var(--flat-color);
+      }
+
+      .name-cell {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12px;
+      }
+
+      .code-sub {
+        font-size: 10px;
+        color: var(--fg-muted);
+        font-family: var(--font-mono);
+        margin-left: 3px;
+      }
+
+      .row-actions {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        opacity: 0.55;
+      }
+
+      .stock-row:hover .row-actions,
+      .row-actions.has-active {
+        opacity: 1;
+      }
+
+      .mini-btn {
+        border: none;
+        background: transparent;
+        color: var(--fg-muted);
+        cursor: pointer;
+        padding: 1px 3px;
+        border-radius: 3px;
+        font-size: 11px;
+        line-height: 1;
+      }
+
+      .mini-btn:hover {
+        background: var(--bg-hover);
+        color: var(--fg);
+      }
+
+      .mini-btn.pinned {
+        color: #d9a441;
+      }
+
+      body[data-mode="stealth"] .mini-btn.pinned,
+      body[data-mode="minimal"] .mini-btn.pinned {
+        color: var(--fg);
+      }
+
+      /* 题材分组视图 */
+      .theme-toolbar {
+        display: flex;
+        gap: 5px;
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .theme-card {
+        border-bottom: 1px solid var(--border);
+      }
+
+      .theme-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 8px;
+        cursor: pointer;
+        background: var(--bg-elevated);
+        gap: 6px;
+      }
+
+      .theme-header:hover {
+        background: var(--bg-hover);
+      }
+
+      .theme-left {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .theme-name {
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .theme-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        flex-shrink: 0;
+      }
+
+      .theme-sub {
+        font-size: 10px;
+        color: var(--fg-muted);
+        padding: 0 8px 5px 22px;
+        background: var(--bg-elevated);
+        display: flex;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .theme-body {
+        display: none;
+      }
+
+      .theme-card.expanded .theme-body {
+        display: block;
+      }
+
+      /* 异动记录视图 */
+      .alert-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--border);
+        font-size: 11px;
+        color: var(--fg-muted);
+      }
+
+      .alert-item {
+        padding: 7px 8px;
+        border-bottom: 1px solid var(--border);
+        cursor: pointer;
+      }
+
+      .alert-item:hover {
+        background: var(--bg-hover);
+      }
+
+      .alert-title {
+        font-weight: 600;
+        font-size: 12px;
+        margin-bottom: 2px;
+      }
+
+      .alert-body {
+        font-size: 11px;
+        color: var(--fg-muted);
+      }
+
+      .alert-time {
+        font-size: 10px;
+        color: var(--fg-muted);
+        font-family: var(--font-mono);
+        margin-top: 2px;
+      }
+
+      /* 底部个股详情 & 分时图抽屉 */
+      .detail-drawer {
+        display: none;
+        flex-direction: column;
+        border-top: 1px solid var(--border);
+        background: var(--bg-elevated);
+        max-height: 54vh;
+        overflow-y: auto;
+        flex-shrink: 0;
+      }
+
+      .detail-drawer.open {
+        display: flex;
+      }
+
+      .detail-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .detail-title {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .detail-metrics {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 4px 8px;
+        padding: 6px 8px;
+        font-size: 11px;
+        border-bottom: 1px solid var(--border);
+        font-family: var(--font-mono);
+      }
+
+      .metric-item {
+        display: flex;
+        justify-content: space-between;
+        gap: 4px;
+      }
+
+      .metric-label {
+        color: var(--fg-muted);
+        font-family: var(--font-sans);
+      }
+
+      .chart-wrap {
+        position: relative;
+        height: 155px;
+        width: 100%;
+        padding: 4px 6px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      #intraday-canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      .chart-tooltip {
+        display: none;
+        position: absolute;
+        top: 6px;
+        left: 8px;
+        padding: 3px 6px;
+        border-radius: 4px;
+        background: rgba(20, 22, 26, 0.88);
+        border: 1px solid var(--border);
+        color: #e5e7eb;
+        font-family: var(--font-mono);
+        font-size: 10px;
+        pointer-events: none;
+        white-space: nowrap;
+      }
+
+      .detail-section {
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .section-title {
+        font-size: 11px;
+        color: var(--fg-muted);
+        margin-bottom: 5px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .theme-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+
+      .chip {
+        padding: 2px 6px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        font-size: 10px;
+        cursor: pointer;
+        color: var(--fg-muted);
+        background: var(--bg);
+      }
+
+      .chip.active {
+        border-color: var(--accent);
+        color: var(--fg);
+        background: rgba(91, 143, 249, 0.14);
+      }
+
+      .rule-form {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr) auto;
+        gap: 4px;
+        align-items: center;
+      }
+
+      .rule-input {
+        width: 100%;
+        height: 22px;
+        padding: 0 5px;
+        border: 1px solid var(--border);
+        border-radius: 3px;
+        background: var(--bg);
+        color: var(--fg);
+        font-size: 11px;
+        font-family: var(--font-mono);
+      }
+
+      .empty-state {
+        padding: 24px 12px;
+        text-align: center;
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body data-mode="stealth">
+    <div class="app">
+      <!-- 顶部工具栏 -->
+      <div class="toolbar">
+        <div class="toolbar-row">
+          <input id="search-input" class="search-input" type="text" placeholder="搜索代码 / 名称..." />
+          <select id="sort-select" class="select-sort" title="排序方式">
+            <option value="pct-desc">涨幅↓</option>
+            <option value="pct-asc">涨幅↑</option>
+            <option value="price-desc">现价↓</option>
+            <option value="amount-desc">成交额↓</option>
+            <option value="default">默认</option>
+          </select>
+        </div>
+        <div class="toolbar-row">
+          <button id="btn-mode" class="icon-btn" title="切换配色模式：摸鱼深灰 / 标准红绿 / 极简隐蔽">摸鱼</button>
+          <button id="btn-refresh" class="icon-btn" title="立即刷新行情">刷新</button>
+          <button id="btn-import" class="icon-btn" title="重新从 VS Code LeekFund 安全导入自选">导Leek</button>
+          <button id="btn-toggle-add" class="icon-btn" title="添加自选股">+自选</button>
+        </div>
+      </div>
+
+      <!-- 添加自选条 -->
+      <div id="add-bar" class="add-bar">
+        <input id="add-code-input" class="search-input" type="text" placeholder="输入代码，如 300454 或 sh688183" />
+        <button id="btn-add-confirm" class="icon-btn active">添加</button>
+      </div>
+
+      <!-- Toast 提示 -->
+      <div id="toast" class="toast"></div>
+
+      <!-- 视图切换 Tabs -->
+      <div class="tabs-row">
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="all">全部 <span id="count-all" class="badge">0</span></button>
+          <button class="tab-btn" data-tab="themes">题材 <span id="count-themes" class="badge">0</span></button>
+          <button class="tab-btn" data-tab="alerts">异动 <span id="count-alerts" class="badge">0</span></button>
+        </div>
+        <div id="status-meta" class="status-meta">加载中...</div>
+      </div>
+
+      <!-- 主列表内容区 -->
+      <div id="content" class="content">
+        <div class="empty-state">正在连接多莉看盘行情服务...</div>
+      </div>
+
+      <!-- 底部个股详情 & 分时图抽屉 -->
+      <div id="detail-drawer" class="detail-drawer">
+        <div class="detail-head">
+          <div class="detail-title">
+            <strong id="detail-name">--</strong>
+            <span id="detail-code" class="code-sub">--</span>
+            <span id="detail-price" class="pct">--</span>
+          </div>
+          <div style="display:flex;gap:4px;">
+            <button id="btn-detail-pin" class="icon-btn" title="固定或取消状态栏">☆状态栏</button>
+            <button id="btn-detail-close" class="icon-btn" title="关闭详情">✕</button>
+          </div>
+        </div>
+        <div id="detail-metrics" class="detail-metrics"></div>
+        <div class="chart-wrap">
+          <canvas id="intraday-canvas"></canvas>
+          <div id="chart-tooltip" class="chart-tooltip"></div>
+        </div>
+        <div class="detail-section">
+          <div class="section-title">
+            <span>预警规则（单股自定义）</span>
+            <button id="btn-rule-clear" class="mini-btn" title="清除单股预警">清除</button>
+          </div>
+          <div class="rule-form">
+            <input id="rule-high" class="rule-input" type="number" step="0.01" placeholder="目标价 >=" />
+            <input id="rule-low" class="rule-input" type="number" step="0.01" placeholder="止损价 <=" />
+            <input id="rule-pct" class="rule-input" type="number" step="0.5" placeholder="涨跌幅 ±%" />
+            <button id="btn-rule-save" class="icon-btn active">保存</button>
+          </div>
+        </div>
+        <div class="detail-section">
+          <div class="section-title"><span>所属题材（点击多选）</span></div>
+          <div id="detail-themes" class="theme-chips"></div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (() => {
+        const state = {
+          snapshot: null,
+          tab: 'all',
+          search: '',
+          sort: 'pct-desc',
+          selectedCode: null,
+          expandedThemes: new Set(['ai-compute', 'semiconductor', 'robotics']),
+          intraday: null,
+          intradayLoading: false,
+          hoverIndex: -1
+        }
+
+        const $ = (id) => document.getElementById(id)
+        const elContent = $('content')
+        const elSearch = $('search-input')
+        const elSort = $('sort-select')
+        const elBtnMode = $('btn-mode')
+        const elBtnRefresh = $('btn-refresh')
+        const elBtnImport = $('btn-import')
+        const elBtnToggleAdd = $('btn-toggle-add')
+        const elAddBar = $('add-bar')
+        const elAddInput = $('add-code-input')
+        const elBtnAddConfirm = $('btn-add-confirm')
+        const elToast = $('toast')
+        const elStatusMeta = $('status-meta')
+        const elCountAll = $('count-all')
+        const elCountThemes = $('count-themes')
+        const elCountAlerts = $('count-alerts')
+        const elDrawer = $('detail-drawer')
+        const elCanvas = $('intraday-canvas')
+        const elTooltip = $('chart-tooltip')
+
+        let toastTimer = null
+        function showToast(msg) {
+          elToast.textContent = msg
+          elToast.classList.add('show')
+          if (toastTimer) clearTimeout(toastTimer)
+          toastTimer = setTimeout(() => elToast.classList.remove('show'), 3200)
+        }
+
+        function escapeHtml(str) {
+          return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+        }
+
+        function formatPrice(price, code) {
+          if (!Number.isFinite(price)) return '--'
+          const isEtf = /^(sh51|sh56|sh588|sh589|sz159)/.test(code || '')
+          return isEtf ? price.toFixed(3) : price.toFixed(2)
+        }
+
+        function formatAmount(amountWan) {
+          if (!Number.isFinite(amountWan) || amountWan <= 0) return '--'
+          if (amountWan >= 10000) return (amountWan / 10000).toFixed(2) + '亿'
+          return amountWan.toFixed(0) + '万'
+        }
+
+        function formatPct(pct) {
+          if (!Number.isFinite(pct)) return '0.00%'
+          return (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%'
+        }
+
+        function dirClass(pct) {
+          if (pct > 0) return 'up'
+          if (pct < 0) return 'down'
+          return 'flat'
+        }
+
+        function applySettingsVisual() {
+          const s = state.snapshot?.settings
+          if (!s) return
+          document.body.setAttribute('data-mode', s.colorMode || 'stealth')
+          if (s.stealthColor) {
+            document.documentElement.style.setProperty('--stealth-color', s.stealthColor)
+          }
+          const modeMap = { stealth: '摸鱼', standard: '红绿', minimal: '极简' }
+          elBtnMode.textContent = modeMap[s.colorMode] || '摸鱼'
+        }
+
+        function getFilteredQuotes(codesSubset) {
+          const snap = state.snapshot
+          if (!snap) return []
+          const qMap = new Map(snap.quotes.map((q) => [q.code, q]))
+          const sourceList = codesSubset
+            ? codesSubset.map((c) => qMap.get(c)).filter(Boolean)
+            : [...snap.quotes]
+
+          const kw = state.search.trim().toLowerCase()
+          let list = kw
+            ? sourceList.filter(
+                (q) =>
+                  q.code.toLowerCase().includes(kw) ||
+                  q.name.toLowerCase().includes(kw)
+              )
+            : sourceList
+
+          if (state.sort === 'pct-desc') {
+            list.sort((a, b) => b.changePct - a.changePct)
+          } else if (state.sort === 'pct-asc') {
+            list.sort((a, b) => a.changePct - b.changePct)
+          } else if (state.sort === 'price-desc') {
+            list.sort((a, b) => b.price - a.price)
+          } else if (state.sort === 'amount-desc') {
+            list.sort((a, b) => b.amount - a.amount)
+          }
+          return list
+        }
+
+        function renderStockRowHtml(q) {
+          const snap = state.snapshot
+          const isPinned = snap.statusBarCodes.includes(q.code)
+          const hasRule = Boolean(snap.alertRules[q.code])
+          const cls = dirClass(q.changePct)
+          const arrow = q.changePct > 0 ? '▲' : q.changePct < 0 ? '▼' : '•'
+          const mode = snap.settings.colorMode
+          const displayName =
+            mode === 'minimal'
+              ? `<span class="code-sub" style="margin-left:0">${escapeHtml(q.code.slice(2))}</span>`
+              : `「${escapeHtml(q.name)}」`
+          const selectedCls = state.selectedCode === q.code ? ' selected' : ''
+          const activeActionsCls = isPinned || hasRule ? ' has-active' : ''
+
+          return `
+            <div class="stock-row${selectedCls}" data-code="${escapeHtml(q.code)}">
+              <span class="arrow ${cls}">${arrow}</span>
+              <span class="pct ${cls}">${formatPct(q.changePct)}</span>
+              <span class="price">${formatPrice(q.price, q.code)}</span>
+              <span class="name-cell" title="${escapeHtml(q.name)} (${escapeHtml(q.code)})">${displayName}</span>
+              <span class="row-actions${activeActionsCls}">
+                ${hasRule ? '<span class="mini-btn" title="已配置单股预警">🔔</span>' : ''}
+                <button class="mini-btn ${isPinned ? 'pinned' : ''}" data-action="pin" data-code="${escapeHtml(q.code)}" title="${isPinned ? '取消状态栏固定' : '固定到状态栏（最多5只）'}">${isPinned ? '★' : '☆'}</button>
+                <button class="mini-btn" data-action="remove" data-code="${escapeHtml(q.code)}" title="移除自选">×</button>
+              </span>
+            </div>
+          `
+        }
+
+        function renderAllTab() {
+          const list = getFilteredQuotes()
+          if (list.length === 0) {
+            elContent.innerHTML = '<div class="empty-state">暂无匹配股票，点击「+自选」或「导Leek」添加</div>'
+            return
+          }
+          elContent.innerHTML = list.map(renderStockRowHtml).join('')
+        }
+
+        function renderThemesTab() {
+          const snap = state.snapshot
+          const stats = snap.themeStats || []
+          const toolbar = `
+            <div class="theme-toolbar">
+              <input id="new-theme-input" class="search-input" type="text" placeholder="新建题材分组名称..." />
+              <button id="btn-theme-create" class="icon-btn active">+分组</button>
+            </div>
+          `
+          if (stats.length === 0) {
+            elContent.innerHTML = toolbar + '<div class="empty-state">暂无题材分组</div>'
+            return
+          }
+
+          const cards = stats
+            .map((t) => {
+              const expanded = state.expandedThemes.has(t.id)
+              const cls = dirClass(t.avgChangePct)
+              const leaderText = t.leader
+                ? `龙一: ${escapeHtml(t.leader.name)} ${formatPct(t.leader.changePct)}`
+                : '暂无报价'
+              const rowsHtml = expanded
+                ? getFilteredQuotes(t.codes).map(renderStockRowHtml).join('') ||
+                  '<div class="empty-state" style="padding:8px;">组内暂无匹配股票</div>'
+                : ''
+              const delBtn =
+                !t.builtin && t.id !== '__ungrouped__'
+                  ? `<button class="mini-btn" data-action="delete-theme" data-theme-id="${escapeHtml(t.id)}" title="删除自定义分组">🗑</button>`
+                  : ''
+              return `
+                <div class="theme-card${expanded ? ' expanded' : ''}" data-theme-id="${escapeHtml(t.id)}">
+                  <div class="theme-header" data-action="toggle-theme" data-theme-id="${escapeHtml(t.id)}">
+                    <div class="theme-left">
+                      <span>${expanded ? '▾' : '▸'}</span>
+                      <span class="theme-name">${escapeHtml(t.name)}</span>
+                      <span class="badge">${t.count}</span>
+                    </div>
+                    <div class="theme-right">
+                      <span class="${cls}">${formatPct(t.avgChangePct)}</span>
+                      ${delBtn}
+                    </div>
+                  </div>
+                  <div class="theme-sub">
+                    <span>涨 ${t.upCount} / 跌 ${t.downCount}</span>
+                    <span>${leaderText}</span>
+                  </div>
+                  <div class="theme-body">${rowsHtml}</div>
+                </div>
+              `
+            })
+            .join('')
+
+          elContent.innerHTML = toolbar + cards
+        }
+
+        function renderAlertsTab() {
+          const alerts = state.snapshot?.alerts || []
+          const bar = `
+            <div class="alert-toolbar">
+              <span>今日异动共 ${alerts.length} 条</span>
+              <button id="btn-alerts-clear" class="icon-btn">清空记录</button>
+            </div>
+          `
+          if (alerts.length === 0) {
+            elContent.innerHTML =
+              bar +
+              '<div class="empty-state">盘中暂未触发异动提醒。<br/>点击任意股票可设置目标价/止损价/自定义涨跌幅阈值。</div>'
+            return
+          }
+
+          const items = alerts
+            .map((a) => {
+              const dt = new Date(a.triggeredAt)
+              const ts = dt.toTimeString().slice(0, 8)
+              return `
+                <div class="alert-item" data-code="${escapeHtml(a.code)}">
+                  <div class="alert-title">${escapeHtml(a.title)}</div>
+                  <div class="alert-body">${escapeHtml(a.body)}</div>
+                  <div class="alert-time">${ts} · ${escapeHtml(a.code)}</div>
+                </div>
+              `
+            })
+            .join('')
+
+          elContent.innerHTML = bar + items
+        }
+
+        function renderHeaderMeta() {
+          const snap = state.snapshot
+          if (!snap) return
+          elCountAll.textContent = String(snap.quotes.length)
+          elCountThemes.textContent = String(snap.themeStats.length)
+          elCountAlerts.textContent = String(snap.alerts.length)
+
+          const timeStr = snap.lastUpdatedAt
+            ? new Date(snap.lastUpdatedAt).toTimeString().slice(0, 8)
+            : '--:--:--'
+          const phase = snap.isTradingHours ? '盘中' : '休市'
+          elStatusMeta.textContent = `${phase} ${timeStr}`
+          if (snap.lastError) {
+            elStatusMeta.title = `错误: ${snap.lastError}`
+          } else {
+            elStatusMeta.title = `行情源: ${snap.source}`
+          }
+        }
+
+        function renderDetailDrawer() {
+          const snap = state.snapshot
+          if (!snap || !state.selectedCode) {
+            elDrawer.classList.remove('open')
+            return
+          }
+          const q = snap.quotes.find((item) => item.code === state.selectedCode)
+          if (!q) {
+            elDrawer.classList.remove('open')
+            return
+          }
+
+          elDrawer.classList.add('open')
+          $('detail-name').textContent = q.name
+          $('detail-code').textContent = q.code
+          const priceEl = $('detail-price')
+          priceEl.textContent = `${formatPrice(q.price, q.code)} (${formatPct(q.changePct)})`
+          priceEl.className = `pct ${dirClass(q.changePct)}`
+
+          const isPinned = snap.statusBarCodes.includes(q.code)
+          const pinBtn = $('btn-detail-pin')
+          pinBtn.textContent = isPinned ? '★已置顶' : '☆状态栏'
+
+          $('detail-metrics').innerHTML = `
+            <div class="metric-item"><span class="metric-label">今开</span><span>${formatPrice(q.open, q.code)}</span></div>
+            <div class="metric-item"><span class="metric-label">最高</span><span>${formatPrice(q.high, q.code)}</span></div>
+            <div class="metric-item"><span class="metric-label">最低</span><span>${formatPrice(q.low, q.code)}</span></div>
+            <div class="metric-item"><span class="metric-label">成交额</span><span>${formatAmount(q.amount)}</span></div>
+            <div class="metric-item"><span class="metric-label">换手</span><span>${q.turnover.toFixed(2)}%</span></div>
+            <div class="metric-item"><span class="metric-label">总市值</span><span>${q.marketCap != null ? q.marketCap.toFixed(0) + '亿' : '--'}</span></div>
+          `
+
+          const rule = snap.alertRules[q.code] || {}
+          $('rule-high').value = rule.targetHigh != null ? String(rule.targetHigh) : ''
+          $('rule-low').value = rule.targetLow != null ? String(rule.targetLow) : ''
+          $('rule-pct').value = rule.customChangePct != null ? String(rule.customChangePct) : ''
+
+          const assigned = new Set(snap.stockThemes[q.code] || [])
+          $('detail-themes').innerHTML = snap.themes
+            .map(
+              (t) =>
+                `<span class="chip${assigned.has(t.id) ? ' active' : ''}" data-action="toggle-stock-theme" data-theme-id="${escapeHtml(t.id)}">${escapeHtml(t.name)}</span>`
+            )
+            .join('')
+
+          drawIntradayChart()
+        }
+
+        function drawIntradayChart() {
+          const ctx = elCanvas.getContext('2d')
+          if (!ctx) return
+          const dpr = window.devicePixelRatio || 1
+          const rect = elCanvas.getBoundingClientRect()
+          if (rect.width <= 0 || rect.height <= 0) return
+
+          elCanvas.width = Math.round(rect.width * dpr)
+          elCanvas.height = Math.round(rect.height * dpr)
+          ctx.scale(dpr, dpr)
+
+          const w = rect.width
+          const h = rect.height
+          ctx.clearRect(0, 0, w, h)
+
+          const mode = state.snapshot?.settings?.colorMode || 'stealth'
+          const isStealth = mode !== 'standard'
+
+          if (state.intradayLoading) {
+            ctx.fillStyle = '#86909c'
+            ctx.font = '11px sans-serif'
+            ctx.textAlign = 'center'
+            ctx.fillText('正在加载分时走势...', w / 2, h / 2)
+            return
+          }
+
+          const series = state.intraday
+          if (!series || !series.points || series.points.length === 0) {
+            ctx.fillStyle = '#86909c'
+            ctx.font = '11px sans-serif'
+            ctx.textAlign = 'center'
+            ctx.fillText('暂无分时数据', w / 2, h / 2)
+            return
+          }
+
+          const pts = series.points
+          const prevClose = series.prevClose || pts[0].price
+          const padL = 4
+          const padR = 4
+          const padT = 10
+          const priceH = Math.floor(h * 0.68)
+          const volTop = priceH + 8
+          const volH = h - volTop - 6
+
+          let maxDiff = 0.005 * prevClose
+          let maxVol = 1
+          for (const p of pts) {
+            maxDiff = Math.max(maxDiff, Math.abs(p.price - prevClose), Math.abs(p.avgPrice - prevClose))
+            if (p.volume > maxVol) maxVol = p.volume
+          }
+          const minP = prevClose - maxDiff * 1.1
+          const maxP = prevClose + maxDiff * 1.1
+          const spanP = Math.max(maxP - minP, 0.0001)
+
+          const totalSlots = Math.max(pts.length, 240)
+          const xAt = (i) => padL + (i / (totalSlots - 1)) * (w - padL - padR)
+          const yAt = (price) => padT + ((maxP - price) / spanP) * (priceH - padT)
+
+          // 昨收基准虚线
+          const baseY = yAt(prevClose)
+          ctx.save()
+          ctx.strokeStyle = 'rgba(134, 144, 156, 0.35)'
+          ctx.setLineDash([3, 3])
+          ctx.lineWidth = 1
+          ctx.beginPath()
+          ctx.moveTo(padL, baseY)
+          ctx.lineTo(w - padR, baseY)
+          ctx.stroke()
+          ctx.restore()
+
+          // 成交量柱状图
+          const barW = Math.max(1, (w - padL - padR) / totalSlots - 0.5)
+          for (let i = 0; i < pts.length; i++) {
+            const p = pts[i]
+            const prevP = i > 0 ? pts[i - 1].price : prevClose
+            const bh = Math.max(1, (p.volume / maxVol) * volH)
+            const x = xAt(i)
+            if (isStealth) {
+              ctx.fillStyle = 'rgba(120, 128, 140, 0.35)'
+            } else {
+              ctx.fillStyle = p.price >= prevP ? 'rgba(240, 82, 82, 0.55)' : 'rgba(34, 197, 94, 0.55)'
+            }
+            ctx.fillRect(x, volTop + volH - bh, barW, bh)
+          }
+
+          // 均价线
+          ctx.save()
+          ctx.strokeStyle = isStealth ? 'rgba(130, 136, 146, 0.55)' : 'rgba(245, 158, 11, 0.85)'
+          ctx.lineWidth = 1
+          ctx.beginPath()
+          for (let i = 0; i < pts.length; i++) {
+            const x = xAt(i)
+            const y = yAt(pts[i].avgPrice)
+            if (i === 0) ctx.moveTo(x, y)
+            else ctx.lineTo(x, y)
+          }
+          ctx.stroke()
+          ctx.restore()
+
+          // 价格曲线 + 渐变填充
+          const lastPrice = pts[pts.length - 1].price
+          const lineColor = isStealth
+            ? '#88909c'
+            : lastPrice >= prevClose
+              ? '#f05252'
+              : '#22c55e'
+
+          ctx.save()
+          ctx.strokeStyle = lineColor
+          ctx.lineWidth = 1.4
+          ctx.beginPath()
+          for (let i = 0; i < pts.length; i++) {
+            const x = xAt(i)
+            const y = yAt(pts[i].price)
+            if (i === 0) ctx.moveTo(x, y)
+            else ctx.lineTo(x, y)
+          }
+          ctx.stroke()
+
+          // 底部半透明填充
+          ctx.lineTo(xAt(pts.length - 1), priceH)
+          ctx.lineTo(xAt(0), priceH)
+          ctx.closePath()
+          ctx.fillStyle = isStealth
+            ? 'rgba(136, 144, 156, 0.08)'
+            : lastPrice >= prevClose
+              ? 'rgba(240, 82, 82, 0.1)'
+              : 'rgba(34, 197, 94, 0.1)'
+          ctx.fill()
+          ctx.restore()
+
+          // 十字光标
+          if (state.hoverIndex >= 0 && state.hoverIndex < pts.length) {
+            const p = pts[state.hoverIndex]
+            const hx = xAt(state.hoverIndex)
+            const hy = yAt(p.price)
+            ctx.save()
+            ctx.strokeStyle = 'rgba(180, 190, 205, 0.55)'
+            ctx.setLineDash([2, 2])
+            ctx.lineWidth = 1
+            ctx.beginPath()
+            ctx.moveTo(hx, padT)
+            ctx.lineTo(hx, h - 4)
+            ctx.moveTo(padL, hy)
+            ctx.lineTo(w - padR, hy)
+            ctx.stroke()
+            ctx.restore()
+
+            const pct = prevClose > 0 ? ((p.price - prevClose) / prevClose) * 100 : 0
+            elTooltip.style.display = 'block'
+            elTooltip.textContent = `${p.time} 价:${formatPrice(p.price, series.code)} (${formatPct(pct)}) 均:${formatPrice(p.avgPrice, series.code)} 量:${p.volume}手`
+          } else {
+            elTooltip.style.display = 'none'
+          }
+        }
+
+        function render() {
+          if (!state.snapshot) return
+          applySettingsVisual()
+          renderHeaderMeta()
+          if (state.tab === 'all') renderAllTab()
+          else if (state.tab === 'themes') renderThemesTab()
+          else renderAlertsTab()
+          renderDetailDrawer()
+        }
+
+        async function selectStock(code) {
+          state.selectedCode = code
+          state.intraday = null
+          state.intradayLoading = true
+          state.hoverIndex = -1
+          render()
+          try {
+            const series = await window.orca.plugin.request('stock.intraday', { code })
+            if (state.selectedCode === code) {
+              state.intraday = series
+            }
+          } catch (err) {
+            showToast('分时图加载失败：' + (err?.message || '未知错误'))
+          } finally {
+            if (state.selectedCode === code) {
+              state.intradayLoading = false
+              drawIntradayChart()
+            }
+          }
+        }
+
+        // 事件绑定
+        elSearch.addEventListener('input', () => {
+          state.search = elSearch.value
+          render()
+        })
+
+        elSort.addEventListener('change', () => {
+          state.sort = elSort.value
+          render()
+        })
+
+        document.querySelectorAll('.tab-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'))
+            btn.classList.add('active')
+            state.tab = btn.getAttribute('data-tab') || 'all'
+            render()
+          })
+        })
+
+        elBtnMode.addEventListener('click', async () => {
+          const cur = state.snapshot?.settings?.colorMode || 'stealth'
+          const cycle = ['stealth', 'standard', 'minimal']
+          const next = cycle[(cycle.indexOf(cur) + 1) % cycle.length]
+          const res = await window.orca.plugin.request('settings.setColorMode', { colorMode: next })
+          state.snapshot = res.snapshot
+          render()
+        })
+
+        elBtnRefresh.addEventListener('click', async () => {
+          elBtnRefresh.disabled = true
+          try {
+            state.snapshot = await window.orca.plugin.request('stock.refresh')
+            render()
+            if (state.selectedCode) {
+              void selectStock(state.selectedCode)
+            }
+            showToast('已刷新最新行情')
+          } finally {
+            elBtnRefresh.disabled = false
+          }
+        })
+
+        elBtnImport.addEventListener('click', async () => {
+          elBtnImport.disabled = true
+          try {
+            const res = await window.orca.plugin.request('leekfund.import')
+            state.snapshot = res.snapshot
+            render()
+            showToast(
+              res.ok
+                ? `已导入 ${res.importedCount} 只自选（状态栏 ${res.statusBarCount} 只）`
+                : `导入失败：${res.error || '未找到配置'}`
+            )
+          } finally {
+            elBtnImport.disabled = false
+          }
+        })
+
+        elBtnToggleAdd.addEventListener('click', () => {
+          elAddBar.classList.toggle('open')
+          if (elAddBar.classList.contains('open')) elAddInput.focus()
+        })
+
+        async function submitAddStock() {
+          const code = elAddInput.value.trim()
+          if (!code) return
+          const res = await window.orca.plugin.request('stock.add', { code })
+          state.snapshot = res.snapshot
+          if (res.ok) {
+            elAddInput.value = ''
+            elAddBar.classList.remove('open')
+            showToast(`已添加自选 ${res.code}`)
+          } else {
+            showToast(res.error || '添加失败')
+          }
+          render()
+        }
+
+        elBtnAddConfirm.addEventListener('click', submitAddStock)
+        elAddInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') void submitAddStock()
+        })
+
+        // 内容区事件委托
+        elContent.addEventListener('click', async (e) => {
+          const target = e.target.closest('[data-action], .stock-row, .alert-item, #btn-theme-create, #btn-alerts-clear')
+          if (!target) return
+
+          if (target.id === 'btn-theme-create') {
+            const input = $('new-theme-input')
+            const name = input ? input.value.trim() : ''
+            if (!name) return
+            const res = await window.orca.plugin.request('theme.save', { name })
+            state.snapshot = res.snapshot
+            if (res.ok && res.id) {
+              state.expandedThemes.add(res.id)
+              showToast(`已创建题材「${name}」`)
+            } else {
+              showToast(res.error || '创建失败')
+            }
+            render()
+            return
+          }
+
+          if (target.id === 'btn-alerts-clear') {
+            const res = await window.orca.plugin.request('alert.clearLogs')
+            state.snapshot = res.snapshot
+            render()
+            showToast('已清空异动记录')
+            return
+          }
+
+          const action = target.getAttribute('data-action')
+          if (action === 'pin') {
+            e.stopPropagation()
+            const code = target.getAttribute('data-code')
+            const res = await window.orca.plugin.request('stock.toggleStatusBar', { code })
+            state.snapshot = res.snapshot
+            if (!res.ok && res.error) showToast(res.error)
+            render()
+            return
+          }
+
+          if (action === 'remove') {
+            e.stopPropagation()
+            const code = target.getAttribute('data-code')
+            const res = await window.orca.plugin.request('stock.remove', { code })
+            if (state.selectedCode === code) state.selectedCode = null
+            state.snapshot = res.snapshot
+            render()
+            return
+          }
+
+          if (action === 'delete-theme') {
+            e.stopPropagation()
+            const id = target.getAttribute('data-theme-id')
+            const res = await window.orca.plugin.request('theme.delete', { id })
+            state.snapshot = res.snapshot
+            render()
+            return
+          }
+
+          if (action === 'toggle-theme') {
+            const id = target.getAttribute('data-theme-id')
+            if (state.expandedThemes.has(id)) state.expandedThemes.delete(id)
+            else state.expandedThemes.add(id)
+            render()
+            return
+          }
+
+          const code = target.getAttribute('data-code')
+          if (code) {
+            void selectStock(code)
+          }
+        })
+
+        // 详情抽屉事件
+        $('btn-detail-close').addEventListener('click', () => {
+          state.selectedCode = null
+          render()
+        })
+
+        $('btn-detail-pin').addEventListener('click', async () => {
+          if (!state.selectedCode) return
+          const res = await window.orca.plugin.request('stock.toggleStatusBar', { code: state.selectedCode })
+          state.snapshot = res.snapshot
+          if (!res.ok && res.error) showToast(res.error)
+          render()
+        })
+
+        $('btn-rule-save').addEventListener('click', async () => {
+          if (!state.selectedCode) return
+          const parseOpt = (v) => {
+            const trimmed = v.trim()
+            if (!trimmed) return null
+            const n = Number(trimmed)
+            return Number.isFinite(n) ? n : null
+          }
+          const rule = {
+            targetHigh: parseOpt($('rule-high').value),
+            targetLow: parseOpt($('rule-low').value),
+            customChangePct: parseOpt($('rule-pct').value)
+          }
+          const res = await window.orca.plugin.request('alert.setRule', { code: state.selectedCode, rule })
+          state.snapshot = res.snapshot
+          showToast('已保存单股预警规则')
+          render()
+        })
+
+        $('btn-rule-clear').addEventListener('click', async () => {
+          if (!state.selectedCode) return
+          const res = await window.orca.plugin.request('alert.setRule', { code: state.selectedCode, rule: null })
+          state.snapshot = res.snapshot
+          showToast('已清除单股预警规则')
+          render()
+        })
+
+        $('detail-themes').addEventListener('click', async (e) => {
+          const chip = e.target.closest('[data-action="toggle-stock-theme"]')
+          if (!chip || !state.selectedCode || !state.snapshot) return
+          const tid = chip.getAttribute('data-theme-id')
+          const current = new Set(state.snapshot.stockThemes[state.selectedCode] || [])
+          if (current.has(tid)) current.delete(tid)
+          else current.add(tid)
+          const res = await window.orca.plugin.request('theme.assign', {
+            code: state.selectedCode,
+            themeIds: Array.from(current)
+          })
+          state.snapshot = res.snapshot
+          render()
+        })
+
+        // 分时图鼠标十字光标
+        elCanvas.addEventListener('mousemove', (e) => {
+          const pts = state.intraday?.points
+          if (!pts || pts.length === 0) return
+          const rect = elCanvas.getBoundingClientRect()
+          const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+          const totalSlots = Math.max(pts.length, 240)
+          const idx = Math.min(pts.length - 1, Math.max(0, Math.round(relX * (totalSlots - 1))))
+          if (idx !== state.hoverIndex) {
+            state.hoverIndex = idx
+            drawIntradayChart()
+          }
+        })
+
+        elCanvas.addEventListener('mouseleave', () => {
+          if (state.hoverIndex !== -1) {
+            state.hoverIndex = -1
+            drawIntradayChart()
+          }
+        })
+
+        window.addEventListener('resize', () => {
+          if (state.selectedCode) drawIntradayChart()
+        })
+
+        // 初始化连接 Orca Host Frame API
+        async function bootstrap() {
+          if (!window.orca) {
+            elContent.innerHTML = '<div class="empty-state">未检测到 Orca 宿主环境</div>'
+            return
+          }
+
+          window.orca.on('theme', ({ colorScheme }) => {
+            document.documentElement.setAttribute('data-theme', colorScheme || 'dark')
+          })
+
+          window.orca.plugin.on('quotes.updated', (payload) => {
+            if (!state.snapshot) return
+            state.snapshot = {
+              ...state.snapshot,
+              quotes: payload.quotes,
+              lastUpdatedAt: payload.lastUpdatedAt,
+              isTradingHours: payload.isTradingHours,
+              source: payload.source,
+              lastError: payload.lastError
+            }
+            render()
+          })
+
+          window.orca.plugin.on('alerts.triggered', (payload) => {
+            if (!state.snapshot || !Array.isArray(payload.alerts)) return
+            state.snapshot = {
+              ...state.snapshot,
+              alerts: [...payload.alerts, ...state.snapshot.alerts].slice(0, 200)
+            }
+            if (payload.alerts[0]) {
+              showToast(`异动：${payload.alerts[0].title}`)
+            }
+            render()
+          })
+
+          window.orca.plugin.on('state.changed', (payload) => {
+            if (payload?.snapshot) {
+              state.snapshot = payload.snapshot
+              render()
+            }
+          })
+
+          try {
+            state.snapshot = await window.orca.plugin.request('stock.getSnapshot')
+            render()
+          } catch (err) {
+            elContent.innerHTML = `<div class="empty-state">初始化失败：${escapeHtml(err?.message || '未知错误')}</div>`
+          }
+        }
+
+        void bootstrap()
+      })()
+    </script>
+  </body>
+</html>

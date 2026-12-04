@@ -1,0 +1,427 @@
+import { writeFileSync, unlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, assert, describe, mockHost, mountWorker, test } from 'orca/testing'
+import { AlertEngine } from './alerts'
+import { loadLeekFundConfig, normalizeStockCode, parseLeekFundSettingsText } from './leekfund'
+import {
+  fetchIntraday,
+  fetchQuotes,
+  isTradingTime,
+  parseEastmoneyIntraday,
+  parseSinaQuotes,
+  parseTencentIntraday,
+  parseTencentQuotes,
+  type FetchLike
+} from './market'
+import { BUILTIN_THEMES, buildSeedThemeAssignments, computeThemeStats } from './themes'
+import type { PluginSettings, StockQuote } from './types'
+import * as main from './worker'
+
+function encodeUtf8Buffer(text: string): ArrayBuffer {
+  const bytes = new TextEncoder().encode(text)
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+}
+
+const SAMPLE_TENCENT = [
+  'v_sh688183="1~生益电子~688183~82.80~89.03~91.00~16511313~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261204161458~-6.23~-7.00~91.00~82.28~82.80/16511313/1426899808~16511313~142690~1.97~31.38~~91.00~82.28~9.80~712.30~712.30";',
+  'v_sh588170="1~科创半导体ETF华夏~588170~0.792~0.807~0.821~177394590~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261204161448~-0.015~-1.86~0.831~0.789~0~177394590~1432470~23.70~~~0.831~0.789~5.20~592.70~592.70";',
+  'v_sz399006="51~创业板指~399006~2354.09~2464.51~2483.87~210440288~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261204161430~-110.42~-4.48~2502.82~2354.09~0~210440288~51806664~3.87~41.98~~2502.82~2354.09~6.03~141032.35~141032.35";',
+  'v_sz300454="51~深信服~300454~146.50~138.02~139.00~191515~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261204141000~8.48~6.14~148.00~138.00~0~191515~259883~5.12~88.50~~148.00~138.00~7.24~612.00~612.00";'
+].join('\n')
+
+const SAMPLE_SINA =
+  'var hq_str_sz300454="深信服,139.000,138.020,146.500,148.000,138.000,146.490,146.500,19151500,2598830000.000,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2026-12-04,14:10:00,00";'
+
+const SAMPLE_TENCENT_INTRADAY = {
+  code: 0,
+  data: {
+    sz300454: {
+      data: {
+        date: '20261204',
+        data: [
+          '0930 141.29 3847 54354263.00',
+          '0931 138.47 16755 234728675.88',
+          '0932 140.00 20000 280150000.00'
+        ]
+      },
+      qt: {
+        sz300454: ['51', '深信服', '300454', '140.00', '138.02']
+      }
+    }
+  }
+}
+
+const SAMPLE_EASTMONEY_INTRADAY = {
+  data: {
+    name: '深信服',
+    preClose: 138.02,
+    trends: [
+      '2026-12-04 09:30,141.00,141.29,141.50,140.80,3847,54354263.00,141.290',
+      '2026-12-04 09:31,141.29,138.47,141.29,138.40,12908,180374412.88,140.095'
+    ]
+  }
+}
+
+const BASE_SETTINGS: PluginSettings = {
+  refreshIntervalMs: 3000,
+  colorMode: 'stealth',
+  stealthColor: '#464646',
+  alertChangePct: 5,
+  alertSpikePct: 3,
+  alertCooldownMin: 30,
+  onlyTradingHours: true
+}
+
+afterEach(() => {
+  main.__resetTestHooks()
+})
+
+describe('LeekFund 安全导入', () => {
+  test('支持 JSONC 注释与尾逗号，严格按白名单提取并绝对跳过 aiConfig/secret', () => {
+    const jsonc = `{
+      // 注释内容
+      "leek-fund.stocks": ["sh688183", "300454", "SH688183", "invalid"],
+      "leek-fund.statusBarStock": ["sz003021", "sz300604", "sh588170", "sz300454", "sz399006", "sh000001"],
+      "leek-fund.interval": 3000,
+      "leek-fund.stockSort": -1,
+      "leek-fund.riseColor": "#464646",
+      "leek-fund.fallColor": "#464646",
+      /* 绝不允许读取的敏感配置 */
+      "leek-fund.aiConfig": {
+        "apiKey": "sk-TOP-SECRET-KEY-DO-NOT-READ",
+        "token": "secret-token-xyz"
+      },
+      "other.secret": "must-ignore",
+    }`
+
+    const cfg = parseLeekFundSettingsText(jsonc)
+    assert.equal(cfg.sourceFound, true)
+    assert.deepEqual(cfg.stocks, ['sh688183', 'sz300454'])
+    assert.equal(cfg.statusBarStock.length, 5)
+    assert.equal(cfg.interval, 3000)
+    assert.equal(cfg.riseColor, '#464646')
+    const serialized = JSON.stringify(cfg)
+    assert.equal(serialized.includes('TOP-SECRET'), false)
+    assert.equal(serialized.includes('aiConfig'), false)
+    assert.equal(serialized.includes('secret-token'), false)
+  })
+
+  test('缺失文件时优雅降级不崩溃', () => {
+    const cfg = loadLeekFundConfig('/non-existent-path/settings.json')
+    assert.equal(cfg.sourceFound, false)
+    assert.deepEqual(cfg.stocks, [])
+    assert.ok(cfg.error)
+  })
+
+  test('normalizeStockCode 正确补全市场前缀', () => {
+    assert.equal(normalizeStockCode('688183'), 'sh688183')
+    assert.equal(normalizeStockCode('588170'), 'sh588170')
+    assert.equal(normalizeStockCode('300454'), 'sz300454')
+    assert.equal(normalizeStockCode('003021'), 'sz003021')
+    assert.equal(normalizeStockCode('830799'), 'bj830799')
+    assert.equal(normalizeStockCode('abc'), null)
+  })
+})
+
+describe('行情与分时解析', () => {
+  test('解析腾讯 A股、科创板、ETF 与指数行情', () => {
+    const quotes = parseTencentQuotes(SAMPLE_TENCENT)
+    assert.equal(quotes.length, 4)
+
+    const kcb = quotes.find((q) => q.code === 'sh688183')!
+    assert.equal(kcb.name, '生益电子')
+    assert.equal(kcb.price, 82.8)
+    assert.equal(kcb.changePct, -7)
+    // 科创板股数自动换算为手
+    assert.equal(kcb.volume, 165113)
+    assert.equal(kcb.amount, 142690)
+
+    const etf = quotes.find((q) => q.code === 'sh588170')!
+    assert.equal(etf.price, 0.792)
+    assert.equal(etf.pe, null)
+
+    const idx = quotes.find((q) => q.code === 'sz399006')!
+    assert.equal(idx.name, '创业板指')
+    assert.equal(idx.changePct, -4.48)
+  })
+
+  test('解析新浪行情并在腾讯失败时自动降级', async () => {
+    const sinaOnly = parseSinaQuotes(SAMPLE_SINA)
+    assert.equal(sinaOnly.length, 1)
+    assert.equal(sinaOnly[0].name, '深信服')
+    assert.equal(sinaOnly[0].price, 146.5)
+
+    const mockFetch: FetchLike = async (url) => {
+      if (url.includes('gtimg.cn')) {
+        throw new Error('Tencent down')
+      }
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => encodeUtf8Buffer(SAMPLE_SINA),
+        json: async () => ({})
+      }
+    }
+
+    const res = await fetchQuotes(['sz300454'], mockFetch)
+    assert.equal(res.source, 'sina')
+    assert.equal(res.quotes.length, 1)
+    assert.equal(res.quotes[0].code, 'sz300454')
+  })
+
+  test('解析腾讯与东财分时图，腾讯失败自动切东财', async () => {
+    const tSeries = parseTencentIntraday('sz300454', SAMPLE_TENCENT_INTRADAY)
+    assert.ok(tSeries)
+    assert.equal(tSeries.points.length, 3)
+    assert.equal(tSeries.points[0].time, '09:30')
+    assert.equal(tSeries.points[0].volume, 3847)
+    assert.equal(tSeries.points[1].volume, 16755 - 3847)
+
+    const eSeries = parseEastmoneyIntraday('sz300454', SAMPLE_EASTMONEY_INTRADAY)
+    assert.ok(eSeries)
+    assert.equal(eSeries.source, 'eastmoney')
+    assert.equal(eSeries.points.length, 2)
+
+    const fallbackFetch: FetchLike = async (url) => {
+      if (url.includes('gtimg.cn')) {
+        return { ok: false, status: 500, arrayBuffer: async () => new ArrayBuffer(0), json: async () => ({}) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new ArrayBuffer(0),
+        json: async () => SAMPLE_EASTMONEY_INTRADAY
+      }
+    }
+
+    const res = await fetchIntraday('sz300454', fallbackFetch)
+    assert.equal(res.source, 'eastmoney')
+    assert.equal(res.points.length, 2)
+  })
+
+  test('交易时段判断（Asia/Shanghai）', () => {
+    // 2026-12-04 周五 10:00 CST = 02:00 UTC -> 交易中
+    assert.equal(isTradingTime(new Date('2026-12-04T02:00:00Z')), true)
+    // 2026-12-04 周五 12:00 CST = 04:00 UTC -> 午间休市
+    assert.equal(isTradingTime(new Date('2026-12-04T04:00:00Z')), false)
+    // 2026-12-04 周五 14:30 CST = 06:30 UTC -> 交易中
+    assert.equal(isTradingTime(new Date('2026-12-04T06:30:00Z')), true)
+    // 2026-12-05 周六 10:00 CST = 02:00 UTC -> 周末休市
+    assert.equal(isTradingTime(new Date('2026-12-05T02:00:00Z')), false)
+  })
+})
+
+describe('题材分组与强弱统计', () => {
+  test('智能预分组与板块强弱统计计算准确', () => {
+    const quotes = parseTencentQuotes(SAMPLE_TENCENT)
+    const map = new Map(quotes.map((q) => [q.code, q]))
+    const codes = quotes.map((q) => q.code)
+    const stockThemes = buildSeedThemeAssignments(codes, map)
+
+    assert.ok(stockThemes.sh688183?.includes('ai-compute'))
+    assert.ok(stockThemes.sh588170?.includes('etf-index'))
+    assert.ok(stockThemes.sz300454?.includes('software-fintech'))
+
+    const stats = computeThemeStats(BUILTIN_THEMES, stockThemes, codes, quotes)
+    const sw = stats.find((s) => s.id === 'software-fintech')!
+    assert.equal(sw.count, 1)
+    assert.equal(sw.avgChangePct, 6.14)
+    assert.equal(sw.upCount, 1)
+    assert.equal(sw.leader?.code, 'sz300454')
+  })
+})
+
+describe('盘中异动规则与冷却去重', () => {
+  const makeQuote = (code: string, name: string, price: number, changePct: number): StockQuote => ({
+    code,
+    name,
+    price,
+    prevClose: 100,
+    open: 100,
+    high: price,
+    low: price,
+    change: price - 100,
+    changePct,
+    volume: 1000,
+    amount: 5000,
+    turnover: 2,
+    pe: 30,
+    marketCap: 100,
+    time: '20261204100000'
+  })
+
+  test('冷启动首帧防误报 + 触发单日异动 + 冷却去重 + 5分钟急拉 + 单股目标价', () => {
+    const engine = new AlertEngine(null, Date.parse('2026-12-04T02:00:00Z'))
+    const t0 = Date.parse('2026-12-04T02:00:00Z')
+
+    // 1. 冷启动首帧即使涨 7% 也不误报
+    const first = engine.evaluate([makeQuote('sz300454', '深信服', 107, 7)], BASE_SETTINGS, {}, {
+      nowMs: t0,
+      allowAlerts: true
+    })
+    assert.equal(first.length, 0)
+
+    // 2. 第二帧交易中：触发单日涨跌幅异动 + 目标价
+    const t1 = t0 + 60_000
+    const second = engine.evaluate(
+      [makeQuote('sz300454', '深信服', 111, 11)],
+      BASE_SETTINGS,
+      { sz300454: { targetHigh: 110 } },
+      { nowMs: t1, allowAlerts: true }
+    )
+    const kinds = new Set(second.map((a) => a.kind))
+    assert.equal(kinds.has('daily_change'), true)
+    assert.equal(kinds.has('spike_5m'), true)
+    assert.equal(kinds.has('target_high'), true)
+
+    // 3. 5 分钟后（仍在 30 分钟冷却期内）：同一规则不重复触发
+    const t2 = t1 + 5 * 60_000
+    const third = engine.evaluate(
+      [makeQuote('sz300454', '深信服', 112, 12)],
+      BASE_SETTINGS,
+      { sz300454: { targetHigh: 110 } },
+      { nowMs: t2, allowAlerts: true }
+    )
+    assert.equal(third.length, 0)
+
+    // 4. 31 分钟后（超过冷却期）：再次触发
+    const t3 = t1 + 31 * 60_000
+    const fourth = engine.evaluate(
+      [makeQuote('sz300454', '深信服', 112, 12)],
+      BASE_SETTINGS,
+      { sz300454: { targetHigh: 110 } },
+      { nowMs: t3, allowAlerts: true }
+    )
+    assert.equal(fourth.some((a) => a.kind === 'daily_change'), true)
+  })
+})
+
+describe('Worker RPC、命令与状态栏集成测试', () => {
+  test('完整 RPC 链路、状态栏摸鱼配色、安全导入与零 refusal', async () => {
+    const tmpSettings = join(tmpdir(), `dolly-leek-${Date.now()}.json`)
+    writeFileSync(
+      tmpSettings,
+      JSON.stringify({
+        'leek-fund.stocks': ['sh688183', 'sz300454', 'sh588170', 'sz399006'],
+        'leek-fund.statusBarStock': ['sh688183', 'sz300454'],
+        'leek-fund.aiConfig': { apiKey: 'sk-NEVER-TOUCH' }
+      }),
+      'utf8'
+    )
+
+    const mockFetch: FetchLike = async (url) => {
+      if (url.includes('minute/query')) {
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => new ArrayBuffer(0),
+          json: async () => SAMPLE_TENCENT_INTRADAY
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => encodeUtf8Buffer(SAMPLE_TENCENT),
+        json: async () => ({})
+      }
+    }
+
+    main.__setTestHooks({
+      fetcher: mockFetch,
+      leekFundPath: tmpSettings,
+      now: () => new Date('2026-12-04T02:00:00Z'),
+      disablePolling: true
+    })
+
+    const host = mockHost({
+      settings: {
+        refreshIntervalMs: 3000,
+        colorMode: 'stealth',
+        stealthColor: '#464646',
+        alertChangePct: 5,
+        alertSpikePct: 3,
+        alertCooldownMin: 30,
+        onlyTradingHours: true
+      }
+    })
+
+    const worker = await mountWorker(main, { host })
+
+    try {
+      const snap = await worker.request('stock.getSnapshot')
+      assert.equal(snap.watchlist.length, 4)
+      assert.equal(snap.quotes.length, 4)
+      assert.equal(snap.source, 'tencent')
+      assert.deepEqual(snap.statusBarCodes, ['sh688183', 'sz300454'])
+
+      // 校验摸鱼模式下状态栏 tone 全为 neutral，且未使用槽位 visible: false
+      const sbCalls = worker.host.callsOf('statusBar.update')
+      assert.ok(sbCalls.length >= 6)
+      const lastById = new Map<string, Record<string, unknown>>()
+      for (const c of sbCalls) {
+        const p = ((c as { params?: Record<string, unknown> })?.params ?? c) as Record<string, unknown>
+        lastById.set(String(p.id), p)
+      }
+      assert.equal(lastById.get('sb-0')?.tone, 'neutral')
+      assert.equal(lastById.get('sb-0')?.visible, true)
+      assert.equal(lastById.get('sb-2')?.visible, false)
+
+      // 切换配色命令：stealth -> standard，验证状态栏红涨绿跌着色
+      const cmdMsg = await worker.command('dolly-stock.toggleStealth')
+      assert.ok(String(cmdMsg).includes('标准红绿'))
+      const sbCallsAfter = worker.host.callsOf('statusBar.update')
+      const lastAfter = new Map<string, Record<string, unknown>>()
+      for (const c of sbCallsAfter) {
+        const p = ((c as { params?: Record<string, unknown> })?.params ?? c) as Record<string, unknown>
+        lastAfter.set(String(p.id), p)
+      }
+      // sb-0 是 sh688183 (-7.00% -> 绿跌 success)，sb-1 是 sz300454 (+6.14% -> 红涨 danger)
+      assert.equal(lastAfter.get('sb-0')?.tone, 'success')
+      assert.equal(lastAfter.get('sb-1')?.tone, 'danger')
+
+      // 分时图 RPC
+      const intraday = await worker.request('stock.intraday', { code: 'sz300454' })
+      assert.equal(intraday.source, 'tencent')
+      assert.equal(intraday.points.length, 3)
+
+      // 新建题材 & 分配题材 & 删除题材
+      const created = await worker.request('theme.save', { name: '测试主线' })
+      assert.equal(created.ok, true)
+      assert.ok(created.id)
+      const assigned = await worker.request('theme.assign', { code: 'sz300454', themeIds: [created.id!] })
+      assert.deepEqual(assigned.snapshot.stockThemes.sz300454, [created.id])
+      const deleted = await worker.request('theme.delete', { id: created.id! })
+      assert.equal(deleted.ok, true)
+
+      // 设置单股预警规则 & 添加/移除自选
+      const ruleRes = await worker.request('alert.setRule', {
+        code: 'sz300454',
+        rule: { targetHigh: 150, targetLow: 120, customChangePct: 4 }
+      })
+      assert.equal(ruleRes.snapshot.alertRules.sz300454?.targetHigh, 150)
+
+      const addRes = await worker.request('stock.add', { code: '003021' })
+      assert.equal(addRes.ok, true)
+      assert.equal(addRes.code, 'sz003021')
+
+      const rmRes = await worker.request('stock.remove', { code: 'sz003021' })
+      assert.equal(rmRes.ok, true)
+      assert.equal(rmRes.snapshot.watchlist.includes('sz003021'), false)
+
+      // 确认无任何密钥落盘到 storage
+      const storageDump = JSON.stringify(worker.host.data())
+      assert.equal(storageDump.includes('NEVER-TOUCH'), false)
+
+      // 断言零 host refusal
+      assert.deepEqual(worker.refusals, [])
+    } finally {
+      await worker.deactivate()
+      try {
+        unlinkSync(tmpSettings)
+      } catch {
+        // ignore
+      }
+    }
+  })
+})
