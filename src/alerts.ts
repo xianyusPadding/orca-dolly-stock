@@ -106,9 +106,9 @@ export class AlertEngine {
   }
 
   /**
-   * 评估一批最新行情，返回新触发的异动记录。
-   * - 首次冷启动（baseline）仅记录价格窗口，不触发提醒
-   * - 非交易时段（allowAlerts = false）仅更新窗口，不触发提醒
+   * 评估一批最新行情，返回新触发的异动记录（仅用于面板内静默记录）。
+   * - 首次冷启动（baseline）仅记录价格窗口，不记录异动
+   * - 非交易时段（allowAlerts = false）仅更新窗口，不记录异动
    */
   evaluate(
     quotes: readonly StockQuote[],
@@ -139,7 +139,7 @@ export class AlertEngine {
         history.shift()
       }
 
-      // 冷启动或非交易时段不触发桌面提醒
+      // 冷启动或非交易时段不记录异动
       if (isFirstBatch || !options.allowAlerts) {
         continue
       }

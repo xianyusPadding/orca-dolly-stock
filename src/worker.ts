@@ -301,7 +301,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           await saveStorage(STORAGE_KEYS.stockThemes, stockThemes)
         }
 
-        // 评估盘中异动提醒（冷启动或非交易时段不误报）
+        // 评估盘中异动记录（仅面板内静默记录，不弹系统通知；冷启动或非交易时段不误报）
         const allowAlerts = forceAlertCheck || !settings.onlyTradingHours || trading
         const triggered = alertEngine.evaluate(quotes, settings, alertRules, {
           nowMs: now.getTime(),
@@ -314,12 +314,6 @@ export default function activate(orca: OrcaWorkerApi): void {
             saveStorage(STORAGE_KEYS.alerts, alerts),
             saveStorage(STORAGE_KEYS.alertCooldowns, alertEngine.exportCooldownState(now.getTime()))
           ])
-          for (const item of triggered) {
-            void orca.host.call('notifications.show', {
-              title: item.title,
-              body: item.body
-            })
-          }
           orca.panels.post('alerts.triggered', { alerts: triggered })
         }
 

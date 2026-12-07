@@ -413,7 +413,92 @@ describe('Worker RPC、命令与状态栏集成测试', () => {
       const storageDump = JSON.stringify(worker.host.data())
       assert.equal(storageDump.includes('NEVER-TOUCH'), false)
 
+      // 断言任何场景均不调用系统桌面通知
+      assert.equal(worker.host.callsOf('notifications.show').length, 0)
+
       // 断言零 host refusal
+      assert.deepEqual(worker.refusals, [])
+    } finally {
+      await worker.deactivate()
+      try {
+        unlinkSync(tmpSettings)
+      } catch {
+        // ignore
+      }
+    }
+  })
+
+  test('盘中异动触发时仅在面板内静默记录，绝不调用 notifications.show', async () => {
+    const tmpSettings = join(tmpdir(), `dolly-leek-alert-${Date.now()}.json`)
+    writeFileSync(
+      tmpSettings,
+      JSON.stringify({
+        'leek-fund.stocks': ['sz300454'],
+        'leek-fund.statusBarStock': ['sz300454']
+      }),
+      'utf8'
+    )
+
+    let currentNow = new Date('2026-12-04T02:00:00Z') // 10:00 CST 交易中
+    let frame = 0
+
+    const FRAME_0 =
+      'v_sz300454="51~ShenXinFu~300454~138.02~138.02~138.02~100000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261204100000~0.00~0.00~138.02~138.02~0~100000~138020~1.00~80.00~~138.02~138.02~0.00~580.00~580.00";'
+    // 1 分钟后急拉至 +7.50%（同时触发单日涨跌幅 >= 5%、5分钟急拉 >= 3% 以及目标价 >= 145）
+    const FRAME_1 =
+      'v_sz300454="51~ShenXinFu~300454~148.37~138.02~138.02~191515~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261204100100~10.35~7.50~148.37~138.02~0~191515~259883~5.12~88.50~~148.37~138.02~7.50~620.00~620.00";'
+
+    const mockFetch: FetchLike = async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => encodeUtf8Buffer(frame === 0 ? FRAME_0 : FRAME_1),
+      json: async () => ({})
+    })
+
+    main.__setTestHooks({
+      fetcher: mockFetch,
+      leekFundPath: tmpSettings,
+      now: () => currentNow,
+      disablePolling: true
+    })
+
+    const host = mockHost({
+      settings: {
+        refreshIntervalMs: 3000,
+        colorMode: 'stealth',
+        stealthColor: '#464646',
+        alertChangePct: 5,
+        alertSpikePct: 3,
+        alertCooldownMin: 30,
+        onlyTradingHours: true
+      }
+    })
+
+    const worker = await mountWorker(main, { host })
+
+    try {
+      // 首帧冷启动完成，不触发异动
+      const snap0 = await worker.request('stock.getSnapshot')
+      assert.equal(snap0.alerts.length, 0)
+
+      // 设置单股目标价，确保也会触发 target_high
+      await worker.request('alert.setRule', {
+        code: 'sz300454',
+        rule: { targetHigh: 145 }
+      })
+
+      // 推进到第 2 帧并刷新行情，触发多条异动
+      frame = 1
+      currentNow = new Date('2026-12-04T02:01:00Z')
+      const snap1 = await worker.request('stock.refresh')
+
+      const kinds = new Set(snap1.alerts.map((a) => a.kind))
+      assert.equal(kinds.has('daily_change'), true)
+      assert.equal(kinds.has('spike_5m'), true)
+      assert.equal(kinds.has('target_high'), true)
+
+      // 关键断言：异动仅静默记录，绝不调用 notifications.show
+      assert.equal(worker.host.callsOf('notifications.show').length, 0)
       assert.deepEqual(worker.refusals, [])
     } finally {
       await worker.deactivate()

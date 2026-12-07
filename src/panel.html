@@ -901,7 +901,7 @@
           if (alerts.length === 0) {
             elContent.innerHTML =
               bar +
-              '<div class="empty-state">盘中暂未触发异动提醒。<br/>点击任意股票可设置目标价/止损价/自定义涨跌幅阈值。</div>'
+              '<div class="empty-state">盘中暂未记录异动。<br/>点击任意股票可设置目标价/止损价/自定义涨跌幅阈值（仅面板内静默记录）。</div>'
             return
           }
 
@@ -1443,9 +1443,6 @@
             state.snapshot = {
               ...state.snapshot,
               alerts: [...payload.alerts, ...state.snapshot.alerts].slice(0, 200)
-            }
-            if (payload.alerts[0]) {
-              showToast(`异动：${payload.alerts[0].title}`)
             }
             render()
           })

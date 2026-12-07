@@ -3,7 +3,7 @@
   "id": "dolly-stock",
   "name": "多莉看盘",
   "version": "0.1.0",
-  "description": "Orca 原生 A 股/ETF 实时盯盘插件，支持摸鱼配色、状态栏盯盘、题材分组、盘中异动提醒与分时图。",
+  "description": "Orca 原生 A 股/ETF 实时盯盘插件，支持摸鱼配色、状态栏盯盘、题材分组、盘中异动静默记录与分时图。",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -16,9 +16,6 @@
     },
     {
       "kind": "settings:own"
-    },
-    {
-      "kind": "notifications:show"
     }
   ],
   "contributes": {
@@ -127,7 +124,7 @@
       {
         "key": "alertChangePct",
         "title": "全局异动涨跌幅阈值 (%)",
-        "description": "单日涨跌幅绝对值达到该阈值时触发桌面提醒。",
+        "description": "单日涨跌幅绝对值达到该阈值时静默记录到面板「异动」列表（不弹系统通知）。",
         "type": "number",
         "default": 5,
         "minimum": 0.5,
@@ -136,7 +133,7 @@
       {
         "key": "alertSpikePct",
         "title": "5分钟急拉/急跌阈值 (%)",
-        "description": "5 分钟滑动窗口内涨跌幅变化达到该阈值时触发提醒。",
+        "description": "5 分钟滑动窗口内涨跌幅变化达到该阈值时静默记录到面板「异动」列表。",
         "type": "number",
         "default": 3,
         "minimum": 0.5,
@@ -144,8 +141,8 @@
       },
       {
         "key": "alertCooldownMin",
-        "title": "异动提醒冷却时间（分钟）",
-        "description": "同一标的同一规则触发后，在此分钟数内不重复提醒。",
+        "title": "异动记录冷却时间（分钟）",
+        "description": "同一标的同一规则触发后，在此分钟数内不重复记录。",
         "type": "integer",
         "default": 30,
         "minimum": 1,
