@@ -58,6 +58,18 @@ declare module 'orca' {
       input: { colorMode: ColorMode }
       output: { ok: boolean; colorMode: ColorMode; snapshot: BoardSnapshot }
     }
+    'settings.setShowStatusBar': {
+      input: { showStatusBar: boolean }
+      output: { ok: boolean; showStatusBar: boolean; snapshot: BoardSnapshot }
+    }
+    'statusBar.switchSlot': {
+      input?: { slotIndex?: number | null; code?: string }
+      output: { ok: boolean; statusBarCodes: string[]; switchedTo?: string; error?: string; snapshot: BoardSnapshot }
+    }
+    'statusBar.reorder': {
+      input: { codes: string[] }
+      output: { ok: boolean; statusBarCodes: string[]; error?: string; snapshot: BoardSnapshot }
+    }
     'leekfund.import': {
       input?: { path?: string }
       output: { ok: boolean; importedCount: number; statusBarCount: number; error?: string; snapshot: BoardSnapshot }
@@ -77,6 +89,11 @@ declare module 'orca' {
     }
     'state.changed': {
       snapshot: BoardSnapshot
+    }
+    'statusbar.popover': {
+      open: boolean
+      sourceSlot: number | null
+      sourceCode: string | null
     }
   }
 }

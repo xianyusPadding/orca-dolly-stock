@@ -64,6 +64,7 @@ const SAMPLE_EASTMONEY_INTRADAY = {
 }
 
 const BASE_SETTINGS: PluginSettings = {
+  showStatusBar: true,
   refreshIntervalMs: 3000,
   colorMode: 'stealth',
   stealthColor: '#464646',
@@ -336,6 +337,7 @@ describe('Worker RPC、命令与状态栏集成测试', () => {
 
     const host = mockHost({
       settings: {
+        showStatusBar: true,
         refreshIntervalMs: 3000,
         colorMode: 'stealth',
         stealthColor: '#464646',
@@ -464,6 +466,7 @@ describe('Worker RPC、命令与状态栏集成测试', () => {
 
     const host = mockHost({
       settings: {
+        showStatusBar: true,
         refreshIntervalMs: 3000,
         colorMode: 'stealth',
         stealthColor: '#464646',
@@ -502,6 +505,386 @@ describe('Worker RPC、命令与状态栏集成测试', () => {
       assert.deepEqual(worker.refusals, [])
     } finally {
       await worker.deactivate()
+      try {
+        unlinkSync(tmpSettings)
+      } catch {
+        // ignore
+      }
+    }
+  })
+
+  test('点击状态栏保持行情槽位不变、推送侧边栏悬浮窗事件，且取消/恢复状态栏展示持久化生效', async () => {
+    const tmpSettings = join(tmpdir(), `dolly-leek-sb-${Date.now()}.json`)
+    writeFileSync(
+      tmpSettings,
+      JSON.stringify({
+        'leek-fund.stocks': ['sh688183', 'sz300454', 'sh588170', 'sz399006'],
+        'leek-fund.statusBarStock': ['sh688183', 'sz300454']
+      }),
+      'utf8'
+    )
+
+    const mockFetch: FetchLike = async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => encodeUtf8Buffer(SAMPLE_TENCENT),
+      json: async () => ({})
+    })
+
+    main.__setTestHooks({
+      fetcher: mockFetch,
+      leekFundPath: tmpSettings,
+      now: () => new Date('2026-12-04T02:00:00Z'),
+      disablePolling: true
+    })
+
+    const host = mockHost({
+      settings: {
+        showStatusBar: true,
+        refreshIntervalMs: 3000,
+        colorMode: 'stealth',
+        stealthColor: '#464646',
+        alertChangePct: 5,
+        alertSpikePct: 3,
+        alertCooldownMin: 30,
+        onlyTradingHours: true
+      }
+    })
+
+    const getLatestStatusBar = (w: Awaited<ReturnType<typeof mountWorker>>) => {
+      const map = new Map<string, Record<string, unknown>>()
+      for (const c of w.host.callsOf('statusBar.update')) {
+        const p = ((c as { params?: Record<string, unknown> })?.params ?? c) as Record<string, unknown>
+        map.set(String(p.id), p)
+      }
+      return map
+    }
+
+    const worker = await mountWorker(main, { host })
+    try {
+      await worker.request('stock.getSnapshot')
+      const updateCountBeforeClick = worker.host.callsOf('statusBar.update').length
+
+      // 1. 点击槽位 0：状态栏保持原有行情展示（不替换为原地操作按钮），同时向面板推送打开悬浮窗事件
+      await worker.command('dolly-stock.statusBarSlot0')
+      assert.equal(worker.host.callsOf('statusBar.update').length, updateCountBeforeClick)
+      const afterSlot0 = getLatestStatusBar(worker)
+      assert.equal(afterSlot0.get('sb-0')?.visible, true)
+      assert.ok(String(afterSlot0.get('sb-0')?.text).includes('-7.00%'))
+      assert.equal(String(afterSlot0.get('sb-0')?.text).includes('取消状态栏展示'), false)
+      assert.ok(String(afterSlot0.get('sb-0')?.tooltip).includes('sh688183'))
+      assert.equal(afterSlot0.get('sb-status')?.icon, 'activity')
+      assert.notEqual(afterSlot0.get('sb-status')?.text, '返回')
+
+      const popoverAfter0 = worker.posts.filter((p) => p.event === 'statusbar.popover')
+      assert.equal(popoverAfter0.length, 1)
+      assert.deepEqual(popoverAfter0[0].payload, {
+        open: true,
+        sourceSlot: 0,
+        sourceCode: 'sh688183'
+      })
+
+      // 2. 点击槽位 1 与状态槽位：状态栏依然稳定展示行情，且每次都向面板推送对应槽位的打开事件
+      await worker.command('dolly-stock.statusBarSlot1')
+      await worker.command('dolly-stock.statusBarStatus')
+      assert.equal(worker.host.callsOf('statusBar.update').length, updateCountBeforeClick)
+
+      const popoverEvents = worker.posts.filter((p) => p.event === 'statusbar.popover')
+      assert.equal(popoverEvents.length, 3)
+      assert.deepEqual(popoverEvents[1].payload, {
+        open: true,
+        sourceSlot: 1,
+        sourceCode: 'sz300454'
+      })
+      assert.deepEqual(popoverEvents[2].payload, {
+        open: true,
+        sourceSlot: null,
+        sourceCode: null
+      })
+
+      // 3. 通过侧边栏悬浮窗第 1 项（settings.setShowStatusBar）取消状态栏展示并持久化
+      const hideRes = await worker.request('settings.setShowStatusBar', { showStatusBar: false })
+      assert.equal(hideRes.ok, true)
+      assert.equal(hideRes.showStatusBar, false)
+      assert.equal(hideRes.snapshot.settings.showStatusBar, false)
+
+      const hiddenMap = getLatestStatusBar(worker)
+      for (const id of ['sb-0', 'sb-1', 'sb-2', 'sb-3', 'sb-4', 'sb-status']) {
+        assert.equal(hiddenMap.get(id)?.visible, false, `${id} 应已隐藏`)
+      }
+
+      // 4. 刷新行情不会意外恢复状态栏
+      const snapAfterRefresh = await worker.request('stock.refresh')
+      assert.equal(snapAfterRefresh.settings.showStatusBar, false)
+      const afterRefreshMap = getLatestStatusBar(worker)
+      assert.equal(afterRefreshMap.get('sb-0')?.visible, false)
+      assert.equal(afterRefreshMap.get('sb-status')?.visible, false)
+
+      await worker.deactivate()
+
+      // 5. 模拟重启：用同一持久化 host 重新挂载 worker，状态栏仍保持隐藏
+      const worker2 = await mountWorker(main, { host })
+      try {
+        const snapRestarted = await worker2.request('stock.getSnapshot')
+        assert.equal(snapRestarted.settings.showStatusBar, false)
+        const restartedMap = getLatestStatusBar(worker2)
+        for (const id of ['sb-0', 'sb-1', 'sb-2', 'sb-3', 'sb-4', 'sb-status']) {
+          assert.equal(restartedMap.get(id)?.visible, false, `重启后 ${id} 应保持隐藏`)
+        }
+
+        // 6. 通过侧边栏 RPC 重新开启状态栏展示
+        const reopenRes = await worker2.request('settings.setShowStatusBar', { showStatusBar: true })
+        assert.equal(reopenRes.ok, true)
+        assert.equal(reopenRes.showStatusBar, true)
+        assert.equal(reopenRes.snapshot.settings.showStatusBar, true)
+        const reopenedMap = getLatestStatusBar(worker2)
+        assert.equal(reopenedMap.get('sb-0')?.visible, true)
+        assert.ok(String(reopenedMap.get('sb-0')?.tooltip).includes('sh688183'))
+        assert.equal(reopenedMap.get('sb-status')?.visible, true)
+
+        // 7. 通过命令面板切换显示/隐藏联动
+        const toggleOffMsg = await worker2.command('dolly-stock.toggleStatusBar')
+        assert.ok(String(toggleOffMsg).includes('已取消状态栏展示'))
+        assert.equal(getLatestStatusBar(worker2).get('sb-0')?.visible, false)
+
+        const toggleOnMsg = await worker2.command('dolly-stock.toggleStatusBar')
+        assert.ok(String(toggleOnMsg).includes('已开启状态栏盯盘展示'))
+        assert.equal(getLatestStatusBar(worker2).get('sb-0')?.visible, true)
+
+        assert.deepEqual(worker2.refusals, [])
+      } finally {
+        await worker2.deactivate()
+      }
+    } finally {
+      try {
+        await worker.deactivate()
+      } catch {
+        // already deactivated
+      }
+      try {
+        unlinkSync(tmpSettings)
+      } catch {
+        // ignore
+      }
+    }
+  })
+
+  test('状态栏快速切换标的（单槽位切换下一只、指定点选、自动交换及批量轮换）', async () => {
+    const tmpSettings = join(tmpdir(), `dolly-leek-switch-${Date.now()}.json`)
+    writeFileSync(
+      tmpSettings,
+      JSON.stringify({
+        'leek-fund.stocks': ['sh688183', 'sz300454', 'sh588170', 'sz399006'],
+        'leek-fund.statusBarStock': ['sh688183', 'sz300454']
+      }),
+      'utf8'
+    )
+
+    const mockFetch: FetchLike = async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => encodeUtf8Buffer(SAMPLE_TENCENT),
+      json: async () => ({})
+    })
+
+    main.__setTestHooks({
+      fetcher: mockFetch,
+      leekFundPath: tmpSettings,
+      now: () => new Date('2026-12-04T02:00:00Z'),
+      disablePolling: true
+    })
+
+    const host = mockHost({
+      settings: {
+        showStatusBar: true,
+        refreshIntervalMs: 3000,
+        colorMode: 'stealth',
+        stealthColor: '#464646',
+        alertChangePct: 5,
+        alertSpikePct: 3,
+        alertCooldownMin: 30,
+        onlyTradingHours: true
+      }
+    })
+
+    const getLatestStatusBar = (w: Awaited<ReturnType<typeof mountWorker>>) => {
+      const map = new Map<string, Record<string, unknown>>()
+      for (const c of w.host.callsOf('statusBar.update')) {
+        const p = ((c as { params?: Record<string, unknown> })?.params ?? c) as Record<string, unknown>
+        map.set(String(p.id), p)
+      }
+      return map
+    }
+
+    const worker = await mountWorker(main, { host })
+    try {
+      const snap0 = await worker.request('stock.getSnapshot')
+      assert.deepEqual(snap0.statusBarCodes, ['sh688183', 'sz300454'])
+
+      // 1. 通过悬浮窗 RPC 对单槽位切换下一只
+      const nextRes = await worker.request('statusBar.switchSlot', { slotIndex: 0 })
+      assert.equal(nextRes.ok, true)
+      assert.equal(nextRes.switchedTo, 'sh588170')
+      assert.deepEqual(nextRes.statusBarCodes, ['sh588170', 'sz300454'])
+      assert.ok(String(getLatestStatusBar(worker).get('sb-0')?.tooltip).includes('sh588170'))
+      assert.ok(String(getLatestStatusBar(worker).get('sb-0')?.text).includes('-1.86%'))
+
+      // 2. 通过面板悬浮窗 RPC 直接点选指定标的切换到槽位 0
+      const pickRes = await worker.request('statusBar.switchSlot', { slotIndex: 0, code: 'sz399006' })
+      assert.equal(pickRes.ok, true)
+      assert.deepEqual(pickRes.statusBarCodes, ['sz399006', 'sz300454'])
+      assert.ok(String(getLatestStatusBar(worker).get('sb-0')?.tooltip).includes('sz399006'))
+
+      // 3. 选择已在其他槽位的标的时自动交换位置，避免重复
+      const swapRes = await worker.request('statusBar.switchSlot', { slotIndex: 0, code: 'sz300454' })
+      assert.equal(swapRes.ok, true)
+      assert.deepEqual(swapRes.statusBarCodes, ['sz300454', 'sz399006'])
+
+      // 4. 通过命令面板批量轮换状态栏展示标的
+      const cycleMsg = await worker.command('dolly-stock.cycleStatusBar')
+      assert.ok(String(cycleMsg).includes('已快速切换状态栏标的'))
+      const snapBatch = await worker.request('stock.getSnapshot')
+      assert.deepEqual(snapBatch.statusBarCodes, ['sh688183', 'sz300454'])
+      assert.ok(String(getLatestStatusBar(worker).get('sb-0')?.tooltip).includes('sh688183'))
+
+      assert.deepEqual(worker.refusals, [])
+    } finally {
+      await worker.deactivate()
+      try {
+        unlinkSync(tmpSettings)
+      } catch {
+        // ignore
+      }
+    }
+  })
+
+  test('状态栏拖拽重排 RPC（顺序校验、去重/非法防护、持久化及状态栏槽位刷新）', async () => {
+    const tmpSettings = join(tmpdir(), `dolly-leek-reorder-${Date.now()}.json`)
+    writeFileSync(
+      tmpSettings,
+      JSON.stringify({
+        'leek-fund.stocks': ['sh688183', 'sz300454', 'sh588170', 'sz399006'],
+        'leek-fund.statusBarStock': ['sh688183', 'sz300454', 'sh588170']
+      }),
+      'utf8'
+    )
+
+    const mockFetch: FetchLike = async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => encodeUtf8Buffer(SAMPLE_TENCENT),
+      json: async () => ({})
+    })
+
+    main.__setTestHooks({
+      fetcher: mockFetch,
+      leekFundPath: tmpSettings,
+      now: () => new Date('2026-12-04T02:00:00Z'),
+      disablePolling: true
+    })
+
+    const host = mockHost({
+      settings: {
+        showStatusBar: true,
+        refreshIntervalMs: 3000,
+        colorMode: 'stealth',
+        stealthColor: '#464646',
+        alertChangePct: 5,
+        alertSpikePct: 3,
+        alertCooldownMin: 30,
+        onlyTradingHours: true
+      }
+    })
+
+    const getLatestStatusBar = (w: Awaited<ReturnType<typeof mountWorker>>) => {
+      const map = new Map<string, Record<string, unknown>>()
+      for (const c of w.host.callsOf('statusBar.update')) {
+        const p = ((c as { params?: Record<string, unknown> })?.params ?? c) as Record<string, unknown>
+        map.set(String(p.id), p)
+      }
+      return map
+    }
+
+    const worker = await mountWorker(main, { host })
+    try {
+      const snap0 = await worker.request('stock.getSnapshot')
+      assert.deepEqual(snap0.statusBarCodes, ['sh688183', 'sz300454', 'sh588170'])
+
+      // 1. 正常拖拽重排：将 sh588170 拖到第 1 位，sz300454 排第 2 位，sh688183 排第 3 位
+      const reorderRes = await worker.request('statusBar.reorder', {
+        codes: ['sh588170', 'sz300454', 'sh688183']
+      })
+      assert.equal(reorderRes.ok, true)
+      assert.deepEqual(reorderRes.statusBarCodes, ['sh588170', 'sz300454', 'sh688183'])
+      assert.deepEqual(reorderRes.snapshot.statusBarCodes, ['sh588170', 'sz300454', 'sh688183'])
+
+      // 验证底部状态栏槽位按新顺序刷新
+      const sbAfterReorder = getLatestStatusBar(worker)
+      assert.ok(String(sbAfterReorder.get('sb-0')?.tooltip).includes('sh588170'))
+      assert.ok(String(sbAfterReorder.get('sb-1')?.tooltip).includes('sz300454'))
+      assert.ok(String(sbAfterReorder.get('sb-2')?.tooltip).includes('sh688183'))
+      assert.equal(sbAfterReorder.get('sb-3')?.visible, false)
+
+      // 验证广播了 state.changed
+      const stateEvents = worker.posts.filter((p) => p.event === 'state.changed')
+      assert.ok(stateEvents.length >= 1)
+
+      // 2. 去重与非法 code / 非自选 code 防护
+      const mixedRes = await worker.request('statusBar.reorder', {
+        codes: ['sz399006', 'sz399006', 'invalid-code', 'sz999999', '300454']
+      })
+      assert.equal(mixedRes.ok, true)
+      assert.deepEqual(mixedRes.statusBarCodes, ['sz399006', 'sz300454'])
+
+      const sbAfterMixed = getLatestStatusBar(worker)
+      assert.ok(String(sbAfterMixed.get('sb-0')?.tooltip).includes('sz399006'))
+      assert.ok(String(sbAfterMixed.get('sb-1')?.tooltip).includes('sz300454'))
+      assert.equal(sbAfterMixed.get('sb-2')?.visible, false)
+
+      // 3. 全部为非法/非自选 code 时返回错误且保持原顺序不被破坏
+      const badRes = await worker.request('statusBar.reorder', {
+        codes: ['not-a-code', 'sz999999']
+      })
+      assert.equal(badRes.ok, false)
+      assert.ok(badRes.error)
+      assert.deepEqual(badRes.statusBarCodes, ['sz399006', 'sz300454'])
+
+      // 4. 单槽位追加到未满状态栏 + 非法/非自选校验
+      const addSlotRes = await worker.request('statusBar.switchSlot', {
+        slotIndex: 2,
+        code: 'sh688183'
+      })
+      assert.equal(addSlotRes.ok, true)
+      assert.deepEqual(addSlotRes.statusBarCodes, ['sz399006', 'sz300454', 'sh688183'])
+
+      const invalidSlotRes = await worker.request('statusBar.switchSlot', {
+        slotIndex: 0,
+        code: 'sz999999'
+      })
+      assert.equal(invalidSlotRes.ok, false)
+      assert.deepEqual(invalidSlotRes.statusBarCodes, ['sz399006', 'sz300454', 'sh688183'])
+
+      await worker.deactivate()
+
+      // 5. 模拟重启：验证重排和单槽位切换结果均已持久化
+      const worker2 = await mountWorker(main, { host })
+      try {
+        const snapRestarted = await worker2.request('stock.getSnapshot')
+        assert.deepEqual(snapRestarted.statusBarCodes, ['sz399006', 'sz300454', 'sh688183'])
+        const sbRestarted = getLatestStatusBar(worker2)
+        assert.ok(String(sbRestarted.get('sb-0')?.tooltip).includes('sz399006'))
+        assert.ok(String(sbRestarted.get('sb-1')?.tooltip).includes('sz300454'))
+        assert.ok(String(sbRestarted.get('sb-2')?.tooltip).includes('sh688183'))
+        assert.deepEqual(worker2.refusals, [])
+      } finally {
+        await worker2.deactivate()
+      }
+    } finally {
+      try {
+        await worker.deactivate()
+      } catch {
+        // already deactivated
+      }
       try {
         unlinkSync(tmpSettings)
       } catch {

@@ -33,44 +33,44 @@
         "id": "sb-0",
         "text": "",
         "tone": "neutral",
-        "tooltip": "多莉看盘状态栏槽位 1（点击刷新）",
-        "command": "dolly-stock.refresh"
+        "tooltip": "多莉看盘状态栏槽位 1（点击在侧边栏打开快捷操作悬浮窗）",
+        "command": "dolly-stock.statusBarSlot0"
       },
       {
         "id": "sb-1",
         "text": "",
         "tone": "neutral",
-        "tooltip": "多莉看盘状态栏槽位 2（点击刷新）",
-        "command": "dolly-stock.refresh"
+        "tooltip": "多莉看盘状态栏槽位 2（点击在侧边栏打开快捷操作悬浮窗）",
+        "command": "dolly-stock.statusBarSlot1"
       },
       {
         "id": "sb-2",
         "text": "",
         "tone": "neutral",
-        "tooltip": "多莉看盘状态栏槽位 3（点击刷新）",
-        "command": "dolly-stock.refresh"
+        "tooltip": "多莉看盘状态栏槽位 3（点击在侧边栏打开快捷操作悬浮窗）",
+        "command": "dolly-stock.statusBarSlot2"
       },
       {
         "id": "sb-3",
         "text": "",
         "tone": "neutral",
-        "tooltip": "多莉看盘状态栏槽位 4（点击刷新）",
-        "command": "dolly-stock.refresh"
+        "tooltip": "多莉看盘状态栏槽位 4（点击在侧边栏打开快捷操作悬浮窗）",
+        "command": "dolly-stock.statusBarSlot3"
       },
       {
         "id": "sb-4",
         "text": "",
         "tone": "neutral",
-        "tooltip": "多莉看盘状态栏槽位 5（点击刷新）",
-        "command": "dolly-stock.refresh"
+        "tooltip": "多莉看盘状态栏槽位 5（点击在侧边栏打开快捷操作悬浮窗）",
+        "command": "dolly-stock.statusBarSlot4"
       },
       {
         "id": "sb-status",
         "icon": "activity",
         "text": "摸鱼",
         "tone": "neutral",
-        "tooltip": "多莉看盘：点击切换摸鱼配色模式",
-        "command": "dolly-stock.toggleStealth"
+        "tooltip": "多莉看盘：点击在侧边栏打开快捷操作悬浮窗",
+        "command": "dolly-stock.statusBarStatus"
       }
     ],
     "commands": [
@@ -83,11 +83,50 @@
         "title": "多莉看盘：切换摸鱼配色模式"
       },
       {
+        "id": "dolly-stock.toggleStatusBar",
+        "title": "多莉看盘：显示/隐藏状态栏盯盘"
+      },
+      {
+        "id": "dolly-stock.cycleStatusBar",
+        "title": "多莉看盘：快速切换状态栏盯盘标的"
+      },
+      {
         "id": "dolly-stock.importLeekFund",
         "title": "多莉看盘：重新导入 LeekFund 自选"
+      },
+      {
+        "id": "dolly-stock.statusBarSlot0",
+        "title": "多莉看盘：状态栏操作（槽位 1）"
+      },
+      {
+        "id": "dolly-stock.statusBarSlot1",
+        "title": "多莉看盘：状态栏操作（槽位 2）"
+      },
+      {
+        "id": "dolly-stock.statusBarSlot2",
+        "title": "多莉看盘：状态栏操作（槽位 3）"
+      },
+      {
+        "id": "dolly-stock.statusBarSlot3",
+        "title": "多莉看盘：状态栏操作（槽位 4）"
+      },
+      {
+        "id": "dolly-stock.statusBarSlot4",
+        "title": "多莉看盘：状态栏操作（槽位 5）"
+      },
+      {
+        "id": "dolly-stock.statusBarStatus",
+        "title": "多莉看盘：状态栏快捷菜单"
       }
     ],
     "settings": [
+      {
+        "key": "showStatusBar",
+        "title": "显示状态栏盯盘",
+        "description": "控制是否在底部状态栏展示股票行情与快捷操作入口。关闭后可在此处、侧边栏或命令面板重新开启。",
+        "type": "boolean",
+        "default": true
+      },
       {
         "key": "refreshIntervalMs",
         "title": "行情刷新间隔（毫秒）",

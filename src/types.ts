@@ -96,6 +96,7 @@ export interface AlertRecord {
 }
 
 export interface PluginSettings {
+  showStatusBar: boolean
   refreshIntervalMs: number
   colorMode: ColorMode
   stealthColor: string

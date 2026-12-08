@@ -599,6 +599,400 @@
         color: var(--fg-muted);
         font-size: 12px;
       }
+
+      /* 状态栏快捷操作悬浮窗 */
+      .sb-popover-backdrop {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.28);
+        z-index: 40;
+      }
+
+      .sb-popover-backdrop.open {
+        display: block;
+      }
+
+      .sb-popover {
+        display: none;
+        position: fixed;
+        top: 64px;
+        left: 8px;
+        right: 8px;
+        max-height: calc(100vh - 80px);
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--bg-elevated);
+        color: var(--fg);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+        z-index: 50;
+        overflow: hidden;
+      }
+
+      .sb-popover.open {
+        display: flex;
+      }
+
+      .sb-popover-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .sb-popover-head-left {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .sb-popover-head-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .sb-popover-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--fg);
+      }
+
+      .sb-popover-sub {
+        font-size: 10px;
+        color: var(--fg-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .sb-switch-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 24px;
+        padding: 0 7px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--bg);
+        color: var(--fg-muted);
+        font-size: 11px;
+        cursor: pointer;
+        transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+      }
+
+      .sb-switch-btn:hover {
+        background: var(--bg-hover);
+        color: var(--fg);
+      }
+
+      .sb-switch-btn.checked {
+        color: var(--fg);
+      }
+
+      .sb-switch-track {
+        position: relative;
+        display: inline-block;
+        width: 26px;
+        height: 14px;
+        border-radius: 999px;
+        background: rgba(128, 128, 128, 0.35);
+        transition: background 0.16s ease;
+        flex-shrink: 0;
+      }
+
+      .sb-switch-btn.checked .sb-switch-track {
+        background: var(--accent);
+      }
+
+      body[data-mode="stealth"] .sb-switch-btn.checked .sb-switch-track,
+      body[data-mode="minimal"] .sb-switch-btn.checked .sb-switch-track {
+        background: rgba(134, 144, 156, 0.72);
+      }
+
+      .sb-switch-thumb {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #ffffff;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+        transition: transform 0.16s ease;
+      }
+
+      .sb-switch-btn.checked .sb-switch-thumb {
+        transform: translateX(12px);
+      }
+
+      .sb-popover-section {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-height: 0;
+        flex: 1;
+        overflow: hidden;
+      }
+
+      .sb-section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 11px;
+        color: var(--fg-muted);
+        flex-shrink: 0;
+      }
+
+      .sb-section-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .sb-current-list {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--bg);
+        overflow-y: auto;
+        max-height: 310px;
+      }
+
+      .sb-current-item {
+        border-bottom: 1px solid var(--border);
+        position: relative;
+      }
+
+      .sb-current-item:last-child {
+        border-bottom: none;
+      }
+
+      .sb-current-row {
+        display: grid;
+        grid-template-columns: 16px 16px 1fr auto auto;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 8px;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        cursor: grab;
+        touch-action: none;
+        transition: background 0.12s ease, opacity 0.12s ease;
+      }
+
+      .sb-current-row:hover,
+      .sb-current-row.focused {
+        background: var(--bg-hover);
+      }
+
+      .sb-current-item.dragging .sb-current-row {
+        opacity: 0.42;
+        cursor: grabbing;
+        background: var(--bg-hover);
+      }
+
+      .sb-current-item.drop-before::before,
+      .sb-current-item.drop-after::after {
+        content: "";
+        position: absolute;
+        left: 4px;
+        right: 4px;
+        height: 2px;
+        background: var(--accent);
+        border-radius: 1px;
+        pointer-events: none;
+        z-index: 2;
+      }
+
+      .sb-current-item.drop-before::before {
+        top: -1px;
+      }
+
+      .sb-current-item.drop-after::after {
+        bottom: -1px;
+      }
+
+      .sb-drag-handle {
+        color: var(--fg-muted);
+        font-size: 12px;
+        line-height: 1;
+        text-align: center;
+        letter-spacing: -1px;
+        cursor: grab;
+        opacity: 0.72;
+      }
+
+      .sb-current-row:hover .sb-drag-handle {
+        opacity: 1;
+        color: var(--fg);
+      }
+
+      .sb-slot-index {
+        font-family: var(--font-mono);
+        font-size: 10px;
+        color: var(--fg-muted);
+        text-align: center;
+        width: 16px;
+        height: 16px;
+        line-height: 16px;
+        border-radius: 4px;
+        background: var(--bg-hover);
+      }
+
+      .sb-item-info {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .sb-row-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .sb-row-btn {
+        height: 20px;
+        padding: 0 6px;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--bg-elevated);
+        color: var(--fg);
+        font-size: 10px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .sb-row-btn:hover {
+        background: var(--bg-hover);
+        border-color: var(--accent);
+      }
+
+      .sb-row-btn.active {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      .sb-row-remove {
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--fg-muted);
+        font-size: 12px;
+        line-height: 1;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .sb-row-remove:hover {
+        background: var(--bg-hover);
+        color: var(--fg);
+      }
+
+      .sb-drag-ghost {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: 80;
+        pointer-events: none;
+        border: 1px solid var(--accent);
+        border-radius: 6px;
+        background: var(--bg-elevated);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+        opacity: 0.94;
+      }
+
+      .sb-slot-picker {
+        padding: 6px 8px 8px;
+        background: var(--bg-elevated);
+        border-top: 1px dashed var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .sb-picker-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .sb-picker-options {
+        max-height: 148px;
+        overflow-y: auto;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        background: var(--bg);
+      }
+
+      .sb-stock-option {
+        width: 100%;
+        border: none;
+        border-bottom: 1px solid var(--border);
+        background: transparent;
+        color: var(--fg);
+        padding: 5px 8px;
+        font-size: 11px;
+        cursor: pointer;
+        display: grid;
+        grid-template-columns: 1fr auto auto;
+        align-items: center;
+        gap: 6px;
+        text-align: left;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .sb-stock-option:last-child {
+        border-bottom: none;
+      }
+
+      .sb-stock-option:hover {
+        background: var(--bg-hover);
+      }
+
+      .sb-stock-option.in-bar {
+        background: var(--bg-hover);
+      }
+
+      .sb-stock-tag {
+        font-size: 10px;
+        color: var(--fg-muted);
+        font-family: var(--font-mono);
+      }
+
+      .sb-empty-bar {
+        padding: 14px 10px;
+        text-align: center;
+        color: var(--fg-muted);
+        font-size: 11px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .sb-popover-footer {
+        display: flex;
+        gap: 6px;
+        padding-top: 4px;
+        border-top: 1px solid var(--border);
+      }
+
+      .sb-popover-footer .icon-btn {
+        flex: 1;
+      }
     </style>
   </head>
   <body data-mode="stealth">
@@ -617,9 +1011,49 @@
         </div>
         <div class="toolbar-row">
           <button id="btn-mode" class="icon-btn" title="切换配色模式：摸鱼深灰 / 标准红绿 / 极简隐蔽">摸鱼</button>
+          <button id="btn-statusbar" class="icon-btn active" title="状态栏快捷操作 / 开启或隐藏状态栏展示">状态栏</button>
           <button id="btn-refresh" class="icon-btn" title="立即刷新行情">刷新</button>
           <button id="btn-import" class="icon-btn" title="重新从 VS Code LeekFund 安全导入自选">导Leek</button>
           <button id="btn-toggle-add" class="icon-btn" title="添加自选股">+自选</button>
+        </div>
+      </div>
+
+      <!-- 状态栏快捷操作悬浮窗 -->
+      <div id="sb-popover-backdrop" class="sb-popover-backdrop"></div>
+      <div id="sb-popover" class="sb-popover" role="dialog" aria-label="状态栏快捷操作">
+        <div class="sb-popover-head">
+          <div class="sb-popover-head-left">
+            <div class="sb-popover-title">状态栏快捷操作</div>
+            <div id="sb-popover-sub" class="sb-popover-sub">拖拽可调整顺序，点击「切换」替换标的</div>
+          </div>
+          <div class="sb-popover-head-right">
+            <button
+              type="button"
+              id="btn-sb-toggle-visible"
+              class="sb-switch-btn checked"
+              role="switch"
+              aria-checked="true"
+              title="开启或隐藏底部状态栏展示并持久化"
+            >
+              <span class="sb-switch-label">状态栏</span>
+              <span class="sb-switch-track"><span class="sb-switch-thumb"></span></span>
+            </button>
+            <button type="button" id="btn-sb-popover-close" class="icon-btn" title="关闭悬浮窗">✕</button>
+          </div>
+        </div>
+        <div class="sb-popover-section">
+          <div class="sb-section-head">
+            <span id="sb-section-title">当前状态栏标的 (0/5)</span>
+            <div class="sb-section-actions">
+              <span class="sb-stock-tag">拖拽排序</span>
+              <button type="button" id="btn-sb-add-slot" class="sb-row-btn" style="display:none;" title="添加自选股到状态栏">+ 添加</button>
+            </div>
+          </div>
+          <div id="sb-current-list" class="sb-current-list"></div>
+        </div>
+        <div class="sb-popover-footer">
+          <button type="button" id="btn-sb-refresh" class="icon-btn">↻ 立即刷新</button>
+          <button type="button" id="btn-sb-mode" class="icon-btn">◐ 切换配色</button>
         </div>
       </div>
 
@@ -695,7 +1129,12 @@
           expandedThemes: new Set(['ai-compute', 'semiconductor', 'robotics']),
           intraday: null,
           intradayLoading: false,
-          hoverIndex: -1
+          hoverIndex: -1,
+          sbPopoverOpen: false,
+          sbFocusSlot: null,
+          sbEditingSlot: null,
+          sbPickerSearch: '',
+          sbDrag: null
         }
 
         const $ = (id) => document.getElementById(id)
@@ -703,9 +1142,20 @@
         const elSearch = $('search-input')
         const elSort = $('sort-select')
         const elBtnMode = $('btn-mode')
+        const elBtnStatusBar = $('btn-statusbar')
         const elBtnRefresh = $('btn-refresh')
         const elBtnImport = $('btn-import')
         const elBtnToggleAdd = $('btn-toggle-add')
+        const elSbBackdrop = $('sb-popover-backdrop')
+        const elSbPopover = $('sb-popover')
+        const elSbPopoverSub = $('sb-popover-sub')
+        const elBtnSbPopoverClose = $('btn-sb-popover-close')
+        const elBtnSbToggleVisible = $('btn-sb-toggle-visible')
+        const elSbSectionTitle = $('sb-section-title')
+        const elBtnSbAddSlot = $('btn-sb-add-slot')
+        const elSbCurrentList = $('sb-current-list')
+        const elBtnSbRefresh = $('btn-sb-refresh')
+        const elBtnSbMode = $('btn-sb-mode')
         const elAddBar = $('add-bar')
         const elAddInput = $('add-code-input')
         const elBtnAddConfirm = $('btn-add-confirm')
@@ -766,6 +1216,212 @@
           }
           const modeMap = { stealth: '摸鱼', standard: '红绿', minimal: '极简' }
           elBtnMode.textContent = modeMap[s.colorMode] || '摸鱼'
+          const showSb = s.showStatusBar !== false
+          elBtnStatusBar.textContent = showSb ? '状态栏' : '状态栏:关'
+          elBtnStatusBar.classList.toggle('active', showSb)
+          elBtnStatusBar.title = showSb
+            ? '打开状态栏快捷操作悬浮窗（开关状态栏 / 拖拽排序 / 单个切换）'
+            : '状态栏已隐藏，点击打开状态栏快捷操作悬浮窗以重新开启'
+        }
+
+        function cleanupStatusBarDrag() {
+          if (!state.sbDrag) return
+          if (state.sbDrag.ghostEl) {
+            state.sbDrag.ghostEl.remove()
+          }
+          elSbCurrentList.querySelectorAll('.sb-current-item').forEach((item) => {
+            item.classList.remove('dragging', 'drop-before', 'drop-after')
+          })
+          state.sbDrag = null
+        }
+
+        function setStatusBarPopover(open, sourceSlot) {
+          const nextOpen = Boolean(open)
+          if (!nextOpen) {
+            cleanupStatusBarDrag()
+            state.sbEditingSlot = null
+            state.sbPickerSearch = ''
+          } else {
+            state.sbEditingSlot = null
+            state.sbPickerSearch = ''
+            if (typeof sourceSlot === 'number' && sourceSlot >= 0 && sourceSlot < 5) {
+              state.sbFocusSlot = sourceSlot
+            } else if (sourceSlot === null) {
+              state.sbFocusSlot = null
+            }
+          }
+          state.sbPopoverOpen = nextOpen
+          renderStatusBarPopover()
+        }
+
+        function renderSlotPickerHtml(slotIdx, barCodes, watchlist, qMap, isAddMode) {
+          const kw = state.sbPickerSearch.trim().toLowerCase()
+          const candidates = watchlist.filter((code) => {
+            if (!kw) return true
+            const q = qMap.get(code)
+            const name = q ? q.name.toLowerCase() : ''
+            return code.toLowerCase().includes(kw) || name.includes(kw)
+          })
+
+          const optionsHtml =
+            candidates.length === 0
+              ? '<div class="empty-state" style="padding:10px;">未找到匹配的自选股</div>'
+              : candidates
+                  .map((code) => {
+                    const q = qMap.get(code)
+                    const name = q ? q.name : code
+                    const pctText = q ? formatPct(q.changePct) : '--'
+                    const pctCls = q ? dirClass(q.changePct) : 'flat'
+                    const barIdx = barCodes.indexOf(code)
+                    const isCurrentSlot = !isAddMode && barIdx === slotIdx
+                    const inBarCls = barIdx !== -1 ? ' in-bar' : ''
+                    let tag = isAddMode ? '添加' : '替换'
+                    if (isCurrentSlot) {
+                      tag = '当前'
+                    } else if (barIdx !== -1) {
+                      tag = isAddMode ? `已在槽位${barIdx + 1}` : `槽位${barIdx + 1}·互换`
+                    }
+                    return `
+                      <button
+                        type="button"
+                        class="sb-stock-option${inBarCls}"
+                        data-sb-pick="${escapeHtml(code)}"
+                        data-sb-pick-slot="${slotIdx}"
+                        title="${escapeHtml(name)} (${escapeHtml(code)})"
+                      >
+                        <span>${escapeHtml(name)} <span class="code-sub">${escapeHtml(code.slice(2))}</span></span>
+                        <span class="pct ${pctCls}">${pctText}</span>
+                        <span class="sb-stock-tag">${tag}</span>
+                      </button>
+                    `
+                  })
+                  .join('')
+
+          return `
+            <div class="sb-slot-picker">
+              <div class="sb-picker-head">
+                <input
+                  id="sb-picker-search"
+                  class="search-input"
+                  type="text"
+                  placeholder="搜索自选股名称或代码..."
+                  value="${escapeHtml(state.sbPickerSearch)}"
+                />
+                <button type="button" class="sb-row-btn" data-sb-picker-close="1">取消</button>
+              </div>
+              <div class="sb-picker-options">${optionsHtml}</div>
+            </div>
+          `
+        }
+
+        function renderStatusBarPopover() {
+          elSbBackdrop.classList.toggle('open', state.sbPopoverOpen)
+          elSbPopover.classList.toggle('open', state.sbPopoverOpen)
+          if (!state.sbPopoverOpen || !state.snapshot) return
+          if (state.sbDrag?.active) return
+
+          const activeSearchEl = document.activeElement && document.activeElement.id === 'sb-picker-search'
+            ? document.activeElement
+            : null
+          const savedSelStart = activeSearchEl ? activeSearchEl.selectionStart : null
+          const savedSelEnd = activeSearchEl ? activeSearchEl.selectionEnd : null
+
+          const snap = state.snapshot
+          const showSb = snap.settings?.showStatusBar !== false
+          const barCodes = snap.statusBarCodes || []
+          const watchlist = snap.watchlist || []
+          const qMap = new Map((snap.quotes || []).map((q) => [q.code, q]))
+
+          elBtnSbToggleVisible.classList.toggle('checked', showSb)
+          elBtnSbToggleVisible.setAttribute('aria-checked', String(showSb))
+          elBtnSbToggleVisible.title = showSb
+            ? '点击隐藏底部状态栏并持久化'
+            : '点击开启底部状态栏并持久化'
+
+          elSbPopoverSub.textContent = showSb
+            ? '拖拽可调整顺序，点击「切换」替换单个标的'
+            : '底部状态栏已隐藏，打开右上角开关可恢复'
+
+          elSbSectionTitle.textContent = `当前状态栏标的 (${barCodes.length}/5)`
+          elBtnSbAddSlot.style.display = barCodes.length > 0 && barCodes.length < 5 ? 'inline-flex' : 'none'
+
+          if (state.sbEditingSlot !== null && state.sbEditingSlot > Math.min(4, barCodes.length)) {
+            state.sbEditingSlot = null
+          }
+
+          if (barCodes.length === 0) {
+            if (state.sbEditingSlot === 0) {
+              elSbCurrentList.innerHTML = `<div class="sb-current-item">${renderSlotPickerHtml(0, barCodes, watchlist, qMap, true)}</div>`
+            } else {
+              elSbCurrentList.innerHTML = `
+                <div class="sb-empty-bar">
+                  <span>状态栏暂未固定股票</span>
+                  ${
+                    watchlist.length > 0
+                      ? '<button type="button" class="icon-btn active" data-sb-open-add="1">+ 添加到状态栏</button>'
+                      : '<span class="sb-stock-tag">请先添加自选股或导入 LeekFund</span>'
+                  }
+                </div>
+              `
+            }
+          } else {
+            const itemsHtml = barCodes.map((code, idx) => {
+              const q = qMap.get(code)
+              const name = q ? q.name : code
+              const pctText = q ? formatPct(q.changePct) : '--'
+              const pctCls = q ? dirClass(q.changePct) : 'flat'
+              const isEditing = state.sbEditingSlot === idx
+              const isFocused = state.sbFocusSlot === idx
+              const pickerHtml = isEditing
+                ? renderSlotPickerHtml(idx, barCodes, watchlist, qMap, false)
+                : ''
+              return `
+                <div class="sb-current-item" data-sb-index="${idx}" data-sb-code="${escapeHtml(code)}">
+                  <div class="sb-current-row${isFocused ? ' focused' : ''}">
+                    <span class="sb-drag-handle" title="按住拖拽调整顺序">⋮⋮</span>
+                    <span class="sb-slot-index">${idx + 1}</span>
+                    <span class="sb-item-info" title="${escapeHtml(name)} (${escapeHtml(code)})">
+                      ${escapeHtml(name)} <span class="code-sub">${escapeHtml(code.slice(2))}</span>
+                    </span>
+                    <span class="pct ${pctCls}">${pctText}</span>
+                    <span class="sb-row-actions">
+                      <button
+                        type="button"
+                        class="sb-row-btn${isEditing ? ' active' : ''}"
+                        data-sb-replace-slot="${idx}"
+                        title="${isEditing ? '收起选择列表' : `切换槽位 ${idx + 1} 的标的`}"
+                      >${isEditing ? '收起' : '切换'}</button>
+                      <button
+                        type="button"
+                        class="sb-row-remove"
+                        data-sb-unpin="${escapeHtml(code)}"
+                        title="从状态栏移除"
+                      >×</button>
+                    </span>
+                  </div>
+                  ${pickerHtml}
+                </div>
+              `
+            })
+
+            if (state.sbEditingSlot === barCodes.length && barCodes.length < 5) {
+              itemsHtml.push(
+                `<div class="sb-current-item">${renderSlotPickerHtml(barCodes.length, barCodes, watchlist, qMap, true)}</div>`
+              )
+            }
+
+            elSbCurrentList.innerHTML = itemsHtml.join('')
+          }
+
+          if (activeSearchEl) {
+            const nextSearchEl = $('sb-picker-search')
+            if (nextSearchEl) {
+              nextSearchEl.focus()
+              if (savedSelStart !== null && savedSelEnd !== null) {
+                nextSearchEl.setSelectionRange(savedSelStart, savedSelEnd)
+              }
+            }
+          }
         }
 
         function getFilteredQuotes(codesSubset) {
@@ -1153,6 +1809,7 @@
           else if (state.tab === 'themes') renderThemesTab()
           else renderAlertsTab()
           renderDetailDrawer()
+          renderStatusBarPopover()
         }
 
         async function selectStock(code) {
@@ -1197,6 +1854,276 @@
         })
 
         elBtnMode.addEventListener('click', async () => {
+          const cur = state.snapshot?.settings?.colorMode || 'stealth'
+          const cycle = ['stealth', 'standard', 'minimal']
+          const next = cycle[(cycle.indexOf(cur) + 1) % cycle.length]
+          const res = await window.orca.plugin.request('settings.setColorMode', { colorMode: next })
+          state.snapshot = res.snapshot
+          render()
+        })
+
+        elBtnStatusBar.addEventListener('click', () => {
+          setStatusBarPopover(!state.sbPopoverOpen, null)
+        })
+
+        elSbBackdrop.addEventListener('click', () => setStatusBarPopover(false))
+        elBtnSbPopoverClose.addEventListener('click', () => setStatusBarPopover(false))
+
+        window.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            if (state.sbDrag?.active) {
+              cleanupStatusBarDrag()
+              renderStatusBarPopover()
+              return
+            }
+            if (state.sbPopoverOpen) {
+              setStatusBarPopover(false)
+            }
+          }
+        })
+
+        elBtnSbToggleVisible.addEventListener('click', async () => {
+          const showSb = state.snapshot?.settings?.showStatusBar !== false
+          const next = !showSb
+          const res = await window.orca.plugin.request('settings.setShowStatusBar', { showStatusBar: next })
+          state.snapshot = res.snapshot
+          render()
+          showToast(next ? '已开启底部状态栏展示' : '已隐藏底部状态栏并持久化')
+        })
+
+        elBtnSbAddSlot.addEventListener('click', () => {
+          const barCodes = state.snapshot?.statusBarCodes || []
+          if (barCodes.length >= 5) return
+          const targetSlot = barCodes.length
+          state.sbEditingSlot = state.sbEditingSlot === targetSlot ? null : targetSlot
+          state.sbPickerSearch = ''
+          renderStatusBarPopover()
+          const input = $('sb-picker-search')
+          if (input) input.focus()
+        })
+
+        elSbCurrentList.addEventListener('input', (e) => {
+          if (e.target && e.target.id === 'sb-picker-search') {
+            state.sbPickerSearch = e.target.value
+            renderStatusBarPopover()
+          }
+        })
+
+        elSbCurrentList.addEventListener('click', async (e) => {
+          const openAddBtn = e.target.closest('[data-sb-open-add]')
+          if (openAddBtn) {
+            state.sbEditingSlot = 0
+            state.sbPickerSearch = ''
+            renderStatusBarPopover()
+            const input = $('sb-picker-search')
+            if (input) input.focus()
+            return
+          }
+
+          const closePickerBtn = e.target.closest('[data-sb-picker-close]')
+          if (closePickerBtn) {
+            state.sbEditingSlot = null
+            state.sbPickerSearch = ''
+            renderStatusBarPopover()
+            return
+          }
+
+          const replaceBtn = e.target.closest('[data-sb-replace-slot]')
+          if (replaceBtn) {
+            const idx = Number(replaceBtn.getAttribute('data-sb-replace-slot'))
+            if (Number.isInteger(idx) && idx >= 0 && idx < 5) {
+              state.sbEditingSlot = state.sbEditingSlot === idx ? null : idx
+              state.sbPickerSearch = ''
+              state.sbFocusSlot = idx
+              renderStatusBarPopover()
+              if (state.sbEditingSlot === idx) {
+                const input = $('sb-picker-search')
+                if (input) input.focus()
+              }
+            }
+            return
+          }
+
+          const unpinBtn = e.target.closest('[data-sb-unpin]')
+          if (unpinBtn) {
+            const code = unpinBtn.getAttribute('data-sb-unpin')
+            if (!code) return
+            const prevQuote = (state.snapshot?.quotes || []).find((item) => item.code === code)
+            const res = await window.orca.plugin.request('stock.toggleStatusBar', { code })
+            state.snapshot = res.snapshot
+            state.sbEditingSlot = null
+            state.sbPickerSearch = ''
+            render()
+            showToast(`已从状态栏移除 ${prevQuote ? prevQuote.name : code}`)
+            return
+          }
+
+          const pickBtn = e.target.closest('[data-sb-pick]')
+          if (pickBtn) {
+            const code = pickBtn.getAttribute('data-sb-pick')
+            const slotIdx = Number(pickBtn.getAttribute('data-sb-pick-slot'))
+            if (!code || !Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= 5) return
+            const prevCodes = state.snapshot?.statusBarCodes || []
+            const existingIdx = prevCodes.indexOf(code)
+            const isAddMode = slotIdx >= prevCodes.length
+            const res = await window.orca.plugin.request('statusBar.switchSlot', {
+              slotIndex: slotIdx,
+              code
+            })
+            state.snapshot = res.snapshot
+            state.sbEditingSlot = null
+            state.sbPickerSearch = ''
+            state.sbFocusSlot = Math.min(slotIdx, Math.max(0, (res.statusBarCodes || []).length - 1))
+            render()
+            if (res.ok) {
+              const q = state.snapshot.quotes.find((item) => item.code === code)
+              const label = q ? q.name : code
+              if (!isAddMode && existingIdx !== -1 && existingIdx !== slotIdx) {
+                showToast(`槽位 ${slotIdx + 1} 与槽位 ${existingIdx + 1} 已互换位置`)
+              } else if (isAddMode) {
+                showToast(`已添加 ${label} 到状态栏`)
+              } else {
+                showToast(`槽位 ${slotIdx + 1} 已切换为 ${label}`)
+              }
+            } else if (res.error) {
+              showToast(res.error)
+            }
+          }
+        })
+
+        // 基于 Pointer Events 的状态栏股票拖拽排序（兼容隔离 WebView）
+        elSbCurrentList.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return
+          if (e.target.closest('button, input, .sb-slot-picker')) return
+          const rowEl = e.target.closest('.sb-current-row')
+          const itemEl = rowEl ? rowEl.closest('.sb-current-item[data-sb-index]') : null
+          if (!rowEl || !itemEl) return
+          const barCodes = state.snapshot?.statusBarCodes || []
+          if (barCodes.length <= 1) return
+
+          const fromIdx = Number(itemEl.getAttribute('data-sb-index'))
+          if (!Number.isInteger(fromIdx) || fromIdx < 0 || fromIdx >= barCodes.length) return
+
+          const rect = rowEl.getBoundingClientRect()
+          state.sbDrag = {
+            pointerId: e.pointerId,
+            fromIdx,
+            targetIdx: fromIdx,
+            startY: e.clientY,
+            offsetY: e.clientY - rect.top,
+            left: rect.left,
+            width: rect.width,
+            active: false,
+            rowEl,
+            itemEl,
+            ghostEl: null
+          }
+        })
+
+        window.addEventListener('pointermove', (e) => {
+          const drag = state.sbDrag
+          if (!drag || e.pointerId !== drag.pointerId) return
+
+          if (!drag.active) {
+            if (Math.abs(e.clientY - drag.startY) < 4) return
+            drag.active = true
+            drag.itemEl.classList.add('dragging')
+            const ghost = drag.rowEl.cloneNode(true)
+            ghost.classList.add('sb-drag-ghost')
+            ghost.style.width = `${drag.width}px`
+            ghost.style.left = `${drag.left}px`
+            ghost.style.top = `${e.clientY - drag.offsetY}px`
+            document.body.appendChild(ghost)
+            drag.ghostEl = ghost
+          }
+
+          e.preventDefault()
+          if (drag.ghostEl) {
+            drag.ghostEl.style.top = `${e.clientY - drag.offsetY}px`
+          }
+
+          const items = Array.from(elSbCurrentList.querySelectorAll('.sb-current-item[data-sb-index]'))
+          items.forEach((el) => el.classList.remove('drop-before', 'drop-after'))
+          if (items.length === 0) return
+
+          let insertPos = items.length
+          for (let i = 0; i < items.length; i++) {
+            const r = items[i].getBoundingClientRect()
+            if (e.clientY < r.top + r.height / 2) {
+              insertPos = i
+              break
+            }
+          }
+
+          if (insertPos < items.length) {
+            items[insertPos].classList.add('drop-before')
+          } else {
+            items[items.length - 1].classList.add('drop-after')
+          }
+
+          drag.targetIdx = insertPos > drag.fromIdx ? insertPos - 1 : insertPos
+        })
+
+        async function finishStatusBarDrag(e, cancelled) {
+          const drag = state.sbDrag
+          if (!drag || e.pointerId !== drag.pointerId) return
+          const { active, fromIdx, targetIdx } = drag
+          cleanupStatusBarDrag()
+          if (!active) return
+
+          if (cancelled || targetIdx === fromIdx) {
+            renderStatusBarPopover()
+            return
+          }
+
+          const prevCodes = [...(state.snapshot?.statusBarCodes || [])]
+          if (fromIdx < 0 || fromIdx >= prevCodes.length || targetIdx < 0 || targetIdx >= prevCodes.length) {
+            renderStatusBarPopover()
+            return
+          }
+
+          const nextCodes = [...prevCodes]
+          const [moved] = nextCodes.splice(fromIdx, 1)
+          nextCodes.splice(targetIdx, 0, moved)
+
+          // 乐观更新，确保松手零延迟反馈
+          state.snapshot = { ...state.snapshot, statusBarCodes: nextCodes }
+          state.sbFocusSlot = targetIdx
+          state.sbEditingSlot = null
+          renderStatusBarPopover()
+
+          try {
+            const res = await window.orca.plugin.request('statusBar.reorder', { codes: nextCodes })
+            state.snapshot = res.snapshot
+            render()
+            if (res.ok) {
+              showToast('已更新状态栏顺序')
+            } else {
+              showToast(res.error || '排序保存失败')
+            }
+          } catch (err) {
+            state.snapshot = { ...state.snapshot, statusBarCodes: prevCodes }
+            render()
+            showToast('排序保存失败：' + (err?.message || '未知错误'))
+          }
+        }
+
+        window.addEventListener('pointerup', (e) => {
+          void finishStatusBarDrag(e, false)
+        })
+
+        window.addEventListener('pointercancel', (e) => {
+          void finishStatusBarDrag(e, true)
+        })
+
+        elBtnSbRefresh.addEventListener('click', async () => {
+          state.snapshot = await window.orca.plugin.request('stock.refresh')
+          setStatusBarPopover(false)
+          render()
+          showToast('已刷新最新行情')
+        })
+
+        elBtnSbMode.addEventListener('click', async () => {
           const cur = state.snapshot?.settings?.colorMode || 'stealth'
           const cycle = ['stealth', 'standard', 'minimal']
           const next = cycle[(cycle.indexOf(cur) + 1) % cycle.length]
@@ -1452,6 +2379,11 @@
               state.snapshot = payload.snapshot
               render()
             }
+          })
+
+          window.orca.plugin.on('statusbar.popover', (payload) => {
+            if (!payload) return
+            setStatusBarPopover(Boolean(payload.open), payload.sourceSlot)
           })
 
           try {

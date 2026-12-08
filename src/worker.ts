@@ -31,6 +31,7 @@ const MAX_ALERT_LOGS = 200
 const STATUS_BAR_SLOTS = ['sb-0', 'sb-1', 'sb-2', 'sb-3', 'sb-4'] as const
 
 const DEFAULT_SETTINGS: PluginSettings = {
+  showStatusBar: true,
   refreshIntervalMs: 3000,
   colorMode: 'stealth',
   stealthColor: '#464646',
@@ -84,10 +85,13 @@ function parseSettings(raw: Record<string, JsonValue> | undefined): PluginSettin
     typeof s.alertCooldownMin === 'number' && Number.isFinite(s.alertCooldownMin)
       ? Math.max(1, Math.min(480, Math.round(s.alertCooldownMin)))
       : DEFAULT_SETTINGS.alertCooldownMin
+  const showStatusBar =
+    typeof s.showStatusBar === 'boolean' ? s.showStatusBar : DEFAULT_SETTINGS.showStatusBar
   const onlyTradingHours =
     typeof s.onlyTradingHours === 'boolean' ? s.onlyTradingHours : DEFAULT_SETTINGS.onlyTradingHours
 
   return {
+    showStatusBar,
     refreshIntervalMs,
     colorMode,
     stealthColor,
@@ -192,10 +196,190 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.storage.set(key, value as JsonValue)
   }
 
+  function postStatusBarPopover(open: boolean, sourceSlot: number | null): void {
+    if (disposed) return
+    const sourceCode = open && sourceSlot !== null ? (statusBarCodes[sourceSlot] ?? null) : null
+    orca.panels.post('statusbar.popover', {
+      open,
+      sourceSlot: open ? sourceSlot : null,
+      sourceCode
+    })
+  }
+
+  async function setShowStatusBar(visible: boolean, closePopover = false): Promise<void> {
+    if (!visible && closePopover) {
+      postStatusBarPopover(false, null)
+    }
+    settings = { ...settings, showStatusBar: visible }
+    await orca.settings.set('showStatusBar', visible)
+    await updateStatusBar()
+    postStateChanged()
+  }
+
+  async function cycleColorMode(): Promise<ColorMode> {
+    const cycle: ColorMode[] = ['stealth', 'standard', 'minimal']
+    const idx = cycle.indexOf(settings.colorMode)
+    const nextMode = cycle[(idx + 1) % cycle.length]
+    settings = { ...settings, colorMode: nextMode }
+    await orca.settings.set('colorMode', nextMode)
+    await updateStatusBar()
+    postStateChanged()
+    return nextMode
+  }
+
+  async function switchStatusBarSlot(
+    slotIndex?: number | null,
+    targetCode?: string
+  ): Promise<{ ok: boolean; statusBarCodes: string[]; switchedTo?: string; error?: string }> {
+    if (watchlist.length === 0) {
+      return { ok: false, statusBarCodes: [...statusBarCodes], error: '当前自选列表为空' }
+    }
+
+    let switchedTo: string | undefined
+
+    if (typeof targetCode === 'string' && targetCode.trim()) {
+      const code = normalizeStockCode(targetCode)
+      if (!code) {
+        return { ok: false, statusBarCodes: [...statusBarCodes], error: '无效股票代码' }
+      }
+      if (!watchlist.includes(code)) {
+        return { ok: false, statusBarCodes: [...statusBarCodes], error: '该标的未在自选列表中' }
+      }
+
+      const next = [...statusBarCodes]
+      const existingIdx = next.indexOf(code)
+      if (slotIndex != null && slotIndex >= 0 && slotIndex < 5) {
+        if (slotIndex < next.length) {
+          if (existingIdx === slotIndex) {
+            switchedTo = code
+          } else if (existingIdx !== -1) {
+            const tmp = next[slotIndex]
+            next[slotIndex] = next[existingIdx]
+            next[existingIdx] = tmp
+            switchedTo = code
+          } else {
+            next[slotIndex] = code
+            switchedTo = code
+          }
+        } else {
+          if (existingIdx === -1 && next.length < 5) {
+            next.push(code)
+          }
+          switchedTo = code
+        }
+      } else {
+        if (existingIdx === -1) {
+          if (next.length < 5) {
+            next.push(code)
+          } else {
+            next[0] = code
+          }
+        } else if (existingIdx > 0) {
+          next.splice(existingIdx, 1)
+          next.unshift(code)
+        }
+        switchedTo = code
+      }
+      statusBarCodes = next.slice(0, 5)
+    } else if (slotIndex != null && slotIndex >= 0 && slotIndex < statusBarCodes.length) {
+      const currentCode = statusBarCodes[slotIndex]
+      const inBar = new Set(statusBarCodes)
+      const curWatchIdx = watchlist.indexOf(currentCode)
+      const startIdx = curWatchIdx >= 0 ? curWatchIdx + 1 : 0
+      let candidate: string | null = null
+      for (let offset = 0; offset < watchlist.length; offset++) {
+        const c = watchlist[(startIdx + offset) % watchlist.length]
+        if (!inBar.has(c)) {
+          candidate = c
+          break
+        }
+      }
+      if (candidate) {
+        const next = [...statusBarCodes]
+        next[slotIndex] = candidate
+        statusBarCodes = next
+        switchedTo = candidate
+      } else if (statusBarCodes.length > 1) {
+        statusBarCodes = [...statusBarCodes.slice(1), statusBarCodes[0]]
+        switchedTo = statusBarCodes[slotIndex]
+      } else {
+        return { ok: false, statusBarCodes: [...statusBarCodes], error: '自选列表没有其他可切换的标的' }
+      }
+    } else {
+      const batchSize = Math.max(1, Math.min(5, statusBarCodes.length || 5))
+      if (watchlist.length <= batchSize) {
+        if (statusBarCodes.length > 1) {
+          statusBarCodes = [...statusBarCodes.slice(1), statusBarCodes[0]]
+          switchedTo = statusBarCodes[0]
+        } else if (statusBarCodes.length === 0) {
+          statusBarCodes = watchlist.slice(0, batchSize)
+          switchedTo = statusBarCodes[0]
+        } else {
+          return { ok: false, statusBarCodes: [...statusBarCodes], error: '自选列表没有其他可切换的标的' }
+        }
+      } else {
+        const lastCode = statusBarCodes[statusBarCodes.length - 1]
+        const lastIdx = lastCode ? watchlist.indexOf(lastCode) : -1
+        const startIdx = lastIdx >= 0 ? (lastIdx + 1) % watchlist.length : 0
+        const nextBatch: string[] = []
+        for (let i = 0; i < batchSize; i++) {
+          nextBatch.push(watchlist[(startIdx + i) % watchlist.length])
+        }
+        statusBarCodes = nextBatch
+        switchedTo = nextBatch[0]
+      }
+    }
+
+    await saveStorage(STORAGE_KEYS.statusBarCodes, statusBarCodes)
+    await updateStatusBar()
+    postStateChanged()
+    return { ok: true, statusBarCodes: [...statusBarCodes], switchedTo }
+  }
+
+  async function reorderStatusBar(
+    rawCodes: unknown
+  ): Promise<{ ok: boolean; statusBarCodes: string[]; error?: string }> {
+    if (!Array.isArray(rawCodes)) {
+      return { ok: false, statusBarCodes: [...statusBarCodes], error: '无效的状态栏排序参数' }
+    }
+
+    const allowed = new Set([...watchlist, ...statusBarCodes])
+    const cleaned: string[] = []
+    const seen = new Set<string>()
+    for (const item of rawCodes) {
+      if (typeof item !== 'string') continue
+      const normalized = normalizeStockCode(item)
+      if (!normalized || seen.has(normalized) || !allowed.has(normalized)) continue
+      seen.add(normalized)
+      cleaned.push(normalized)
+      if (cleaned.length >= 5) break
+    }
+
+    if (rawCodes.length > 0 && cleaned.length === 0) {
+      return { ok: false, statusBarCodes: [...statusBarCodes], error: '未包含有效的自选股代码' }
+    }
+
+    statusBarCodes = cleaned
+    await saveStorage(STORAGE_KEYS.statusBarCodes, statusBarCodes)
+    await updateStatusBar()
+    postStateChanged()
+    return { ok: true, statusBarCodes: [...statusBarCodes] }
+  }
+
   async function updateStatusBar(): Promise<void> {
     if (disposed) return
-    const mode = settings.colorMode
     const calls: Promise<unknown>[] = []
+
+    if (!settings.showStatusBar) {
+      for (const id of STATUS_BAR_SLOTS) {
+        calls.push(orca.host.call('statusBar.update', { id, visible: false }))
+      }
+      calls.push(orca.host.call('statusBar.update', { id: 'sb-status', visible: false }))
+      await Promise.allSettled(calls)
+      return
+    }
+
+    const mode = settings.colorMode
 
     for (let i = 0; i < STATUS_BAR_SLOTS.length; i++) {
       const id = STATUS_BAR_SLOTS[i]
@@ -217,7 +401,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             id,
             text: mode === 'minimal' ? code.slice(2) : code,
             tone: 'neutral',
-            tooltip: `${code} 等待行情加载...（点击刷新）`,
+            tooltip: `${code} 等待行情加载...（点击在侧边栏打开快捷操作悬浮窗）`,
             visible: true
           })
         )
@@ -236,7 +420,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         `今开: ${formatPrice(q.open, q.code)}  昨收: ${formatPrice(q.prevClose, q.code)}`,
         `最高: ${formatPrice(q.high, q.code)}  最低: ${formatPrice(q.low, q.code)}`,
         `成交额: ${formatAmountWan(q.amount)}  换手: ${q.turnover.toFixed(2)}%`,
-        `点击立即刷新`
+        `点击在「多莉看盘」侧边栏打开快捷操作悬浮窗`
       ].join('\n')
 
       calls.push(
@@ -258,7 +442,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         icon: 'activity',
         text: `${modeLabel}${alertBadge}`,
         tone: 'neutral',
-        tooltip: `多莉看盘（${modeLabel}模式）\n自选 ${watchlist.length} 只 | 今日异动 ${alerts.length} 条\n点击切换摸鱼配色模式`,
+        tooltip: `多莉看盘（${modeLabel}模式）\n自选 ${watchlist.length} 只 | 今日异动 ${alerts.length} 条\n点击在侧边栏打开快捷操作悬浮窗`,
         visible: true
       })
     )
@@ -492,6 +676,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (disposed) return
       const raw = await orca.settings.get()
       settings = parseSettings(raw)
+      if (!settings.showStatusBar) {
+        postStatusBarPopover(false, null)
+      }
       await updateStatusBar()
       scheduleNextPoll()
       postStateChanged()
@@ -707,6 +894,31 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   disposables.push(
+    orca.panels.handle('settings.setShowStatusBar', async (input) => {
+      await readyPromise
+      const showStatusBar = Boolean(input?.showStatusBar)
+      await setShowStatusBar(showStatusBar)
+      return { ok: true, showStatusBar, snapshot: buildSnapshot() }
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('statusBar.switchSlot', async (input) => {
+      await readyPromise
+      const res = await switchStatusBarSlot(input?.slotIndex, input?.code)
+      return { ...res, snapshot: buildSnapshot() }
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('statusBar.reorder', async (input) => {
+      await readyPromise
+      const res = await reorderStatusBar(input?.codes)
+      return { ...res, snapshot: buildSnapshot() }
+    })
+  )
+
+  disposables.push(
     orca.panels.handle('leekfund.import', async (input) => {
       await readyPromise
       const res = await importFromLeekFund(input?.path)
@@ -726,15 +938,55 @@ export default function activate(orca: OrcaWorkerApi): void {
   disposables.push(
     orca.commands.register('dolly-stock.toggleStealth', async () => {
       await readyPromise
-      const cycle: ColorMode[] = ['stealth', 'standard', 'minimal']
-      const idx = cycle.indexOf(settings.colorMode)
-      const nextMode = cycle[(idx + 1) % cycle.length]
-      settings = { ...settings, colorMode: nextMode }
-      await orca.settings.set('colorMode', nextMode)
-      await updateStatusBar()
-      postStateChanged()
+      const nextMode = await cycleColorMode()
       const label = nextMode === 'stealth' ? '摸鱼深灰' : nextMode === 'standard' ? '标准红绿' : '极简隐蔽'
       return `已切换配色模式：${label}`
+    })
+  )
+
+  disposables.push(
+    orca.commands.register('dolly-stock.toggleStatusBar', async () => {
+      await readyPromise
+      const nextVisible = !settings.showStatusBar
+      await setShowStatusBar(nextVisible, true)
+      return nextVisible
+        ? '已开启状态栏盯盘展示'
+        : '已取消状态栏展示，可在多莉看盘侧边栏、插件设置或命令面板重新开启'
+    })
+  )
+
+  disposables.push(
+    orca.commands.register('dolly-stock.cycleStatusBar', async () => {
+      await readyPromise
+      const res = await switchStatusBarSlot(null)
+      if (!res.ok) return res.error ?? '切换失败'
+      const switchedName = res.switchedTo ? (quotesMap.get(res.switchedTo)?.name ?? res.switchedTo) : ''
+      return switchedName ? `已快速切换状态栏标的（首项：${switchedName}）` : '已快速切换状态栏标的'
+    })
+  )
+
+  async function handleStatusBarClick(slot: number | 'status'): Promise<string | undefined> {
+    await readyPromise
+    if (!settings.showStatusBar) {
+      return '状态栏盯盘已隐藏，可通过「显示/隐藏状态栏盯盘」重新开启'
+    }
+
+    postStatusBarPopover(true, slot === 'status' ? null : slot)
+    return undefined
+  }
+
+  for (let i = 0; i < STATUS_BAR_SLOTS.length; i++) {
+    const slotIndex = i
+    disposables.push(
+      orca.commands.register(`dolly-stock.statusBarSlot${slotIndex}`, async () => {
+        return handleStatusBarClick(slotIndex)
+      })
+    )
+  }
+
+  disposables.push(
+    orca.commands.register('dolly-stock.statusBarStatus', async () => {
+      return handleStatusBarClick('status')
     })
   )
 
