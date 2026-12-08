@@ -8,14 +8,16 @@
       :root {
         --bg: var(--orca-bg, #14161a);
         --bg-elevated: var(--orca-surface, #1c1f26);
-        --bg-hover: rgba(255, 255, 255, 0.05);
-        --bg-active: rgba(255, 255, 255, 0.1);
-        --border: var(--orca-border, rgba(255, 255, 255, 0.08));
-        --border-active: rgba(255, 255, 255, 0.28);
-        --fg: var(--orca-fg, #d8dde6);
-        --fg-muted: var(--orca-fg-muted, #86909c);
+        --bg-hover: rgba(255, 255, 255, 0.06);
+        --bg-active: rgba(255, 255, 255, 0.11);
+        --border: var(--orca-border, rgba(255, 255, 255, 0.09));
+        --border-active: rgba(255, 255, 255, 0.24);
+        --fg: var(--orca-fg, #d4d8e0);
+        --fg-muted: var(--orca-fg-muted, #8b92a0);
         --accent: var(--orca-accent, #5b8ff9);
-        --stealth-color: #7c828d;
+        --stealth-fg: var(--orca-fg, #cfd4dc);
+        --stealth-metric: #b6bcc8;
+        --stealth-muted: #8b92a0;
         --up-color: #f05252;
         --down-color: #22c55e;
         --flat-color: #8b949e;
@@ -26,21 +28,32 @@
       [data-theme="light"] {
         --bg: var(--orca-bg, #f7f8fa);
         --bg-elevated: var(--orca-surface, #ffffff);
-        --bg-hover: rgba(0, 0, 0, 0.04);
-        --bg-active: rgba(0, 0, 0, 0.07);
+        --bg-hover: rgba(0, 0, 0, 0.045);
+        --bg-active: rgba(0, 0, 0, 0.08);
         --border: var(--orca-border, rgba(0, 0, 0, 0.1));
-        --border-active: rgba(0, 0, 0, 0.28);
+        --border-active: rgba(0, 0, 0, 0.26);
         --fg: var(--orca-fg, #1f2329);
         --fg-muted: var(--orca-fg-muted, #646a73);
+        --stealth-fg: #3f444d;
+        --stealth-metric: #525864;
+        --stealth-muted: #737a86;
       }
 
-      /* 摸鱼模式：继承主人 LeekFund #464646 低饱和度单色风格 */
+      /* 摸鱼模式：保持与 Orca 顶部栏一致的原生背景与柔和单色文字，无刺眼红绿 */
       body[data-mode="stealth"] {
-        --up-color: var(--stealth-color, #6f757e);
-        --down-color: var(--stealth-color, #6f757e);
-        --flat-color: var(--stealth-color, #6f757e);
-        --fg: var(--stealth-color, #7a808a);
-        --fg-muted: #585d66;
+        --fg: var(--stealth-fg, var(--orca-fg, #cfd4dc));
+        --fg-muted: var(--stealth-muted, #8b92a0);
+        --up-color: var(--stealth-metric, #b6bcc8);
+        --down-color: var(--stealth-metric, #b6bcc8);
+        --flat-color: var(--stealth-muted, #8b92a0);
+      }
+
+      [data-theme="light"] body[data-mode="stealth"] {
+        --fg: var(--stealth-fg, #3f444d);
+        --fg-muted: var(--stealth-muted, #737a86);
+        --up-color: var(--stealth-metric, #525864);
+        --down-color: var(--stealth-metric, #525864);
+        --flat-color: var(--stealth-muted, #737a86);
       }
 
       /* 极简隐蔽模式：进一步降低存在感 */
@@ -84,7 +97,7 @@
         gap: 6px;
         padding: 8px 8px 6px;
         border-bottom: 1px solid var(--border);
-        background: var(--bg-elevated);
+        background: var(--bg);
         flex-shrink: 0;
       }
 
@@ -101,14 +114,25 @@
         padding: 0 7px;
         border: 1px solid var(--border);
         border-radius: 4px;
-        background: var(--bg);
+        background: var(--bg-elevated);
         color: var(--fg);
         font-size: 11px;
         outline: none;
       }
 
+      .search-input::placeholder,
+      .rule-input::placeholder {
+        color: var(--fg-muted);
+        opacity: 0.85;
+      }
+
       .search-input:focus {
         border-color: var(--accent);
+      }
+
+      body[data-mode="stealth"] .search-input:focus,
+      body[data-mode="minimal"] .search-input:focus {
+        border-color: var(--border-active);
       }
 
       .select-sort {
@@ -116,7 +140,7 @@
         padding: 0 4px;
         border: 1px solid var(--border);
         border-radius: 4px;
-        background: var(--bg);
+        background: var(--bg-elevated);
         color: var(--fg);
         font-size: 11px;
         outline: none;
@@ -127,7 +151,7 @@
         padding: 0 7px;
         border: 1px solid var(--border);
         border-radius: 4px;
-        background: var(--bg);
+        background: var(--bg-elevated);
         color: var(--fg);
         font-size: 11px;
         cursor: pointer;
@@ -140,6 +164,7 @@
 
       .icon-btn:hover {
         background: var(--bg-hover);
+        border-color: var(--border-active);
       }
 
       .icon-btn.active {
@@ -189,7 +214,7 @@
       }
 
       .tab-btn.active {
-        background: var(--bg-hover);
+        background: var(--bg-active);
         color: var(--fg);
         font-weight: 600;
       }
@@ -198,9 +223,13 @@
         font-size: 10px;
         padding: 0 4px;
         border-radius: 8px;
-        background: rgba(128, 128, 128, 0.2);
+        background: var(--bg-hover);
         color: var(--fg-muted);
         font-family: var(--font-mono);
+      }
+
+      .tab-btn.active .badge {
+        color: var(--fg);
       }
 
       .status-meta {
@@ -271,6 +300,11 @@
         padding-left: 6px;
       }
 
+      body[data-mode="stealth"] .stock-row.selected,
+      body[data-mode="minimal"] .stock-row.selected {
+        border-left-color: var(--fg-muted);
+      }
+
       .arrow {
         font-size: 9px;
         text-align: center;
@@ -329,7 +363,7 @@
         display: flex;
         align-items: center;
         gap: 2px;
-        opacity: 0.55;
+        opacity: 0.72;
       }
 
       .stock-row:hover .row-actions,
@@ -541,13 +575,18 @@
         left: 8px;
         padding: 3px 6px;
         border-radius: 4px;
-        background: rgba(20, 22, 26, 0.88);
+        background: rgba(20, 22, 26, 0.9);
         border: 1px solid var(--border);
-        color: #e5e7eb;
+        color: var(--fg);
         font-family: var(--font-mono);
         font-size: 10px;
         pointer-events: none;
         white-space: nowrap;
+      }
+
+      [data-theme="light"] .chart-tooltip {
+        background: rgba(255, 255, 255, 0.94);
+        color: var(--fg);
       }
 
       .detail-section {
@@ -584,6 +623,13 @@
         border-color: var(--accent);
         color: var(--fg);
         background: rgba(91, 143, 249, 0.14);
+      }
+
+      body[data-mode="stealth"] .chip.active,
+      body[data-mode="minimal"] .chip.active {
+        border-color: var(--border-active);
+        background: var(--bg-active);
+        color: var(--fg);
       }
 
       .rule-form {
@@ -722,7 +768,12 @@
 
       body[data-mode="stealth"] .sb-switch-btn.checked .sb-switch-track,
       body[data-mode="minimal"] .sb-switch-btn.checked .sb-switch-track {
-        background: rgba(134, 144, 156, 0.72);
+        background: rgba(180, 188, 200, 0.65);
+      }
+
+      [data-theme="light"] body[data-mode="stealth"] .sb-switch-btn.checked .sb-switch-track,
+      [data-theme="light"] body[data-mode="minimal"] .sb-switch-btn.checked .sb-switch-track {
+        background: rgba(82, 88, 100, 0.72);
       }
 
       .sb-switch-thumb {
@@ -1228,13 +1279,65 @@
           return 'flat'
         }
 
+        function isLightTheme() {
+          return document.documentElement.getAttribute('data-theme') === 'light'
+        }
+
+        function parseColorRgb(colorStr) {
+          if (typeof colorStr !== 'string') return null
+          const s = colorStr.trim().toLowerCase()
+          const hex3 = /^#([0-9a-f]{3})$/.exec(s)
+          if (hex3) {
+            const h = hex3[1]
+            return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)]
+          }
+          const hex6 = /^#([0-9a-f]{6})$/.exec(s)
+          if (hex6) {
+            const h = hex6[1]
+            return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]
+          }
+          const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/.exec(s)
+          if (rgbMatch) {
+            return [
+              Math.min(255, Number(rgbMatch[1])),
+              Math.min(255, Number(rgbMatch[2])),
+              Math.min(255, Number(rgbMatch[3]))
+            ]
+          }
+          return null
+        }
+
+        function relativeLuma(rgb) {
+          return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255
+        }
+
+        function resolveStealthPalette(rawColor, light) {
+          const trimmed = typeof rawColor === 'string' ? rawColor.trim() : ''
+          const rgb = parseColorRgb(trimmed)
+          const luma = rgb ? relativeLuma(rgb) : null
+
+          if (light) {
+            if (!trimmed || luma === null || luma > 0.65) {
+              return { fg: '#3f444d', metric: '#525864', muted: '#737a86' }
+            }
+            return { fg: trimmed, metric: trimmed, muted: '#6b7280' }
+          }
+
+          // 深色主题下，历史配置或 LeekFund 默认的 #464646 等过暗颜色自动转为清晰的柔和灰白
+          if (!trimmed || trimmed.toLowerCase() === '#464646' || luma === null || luma < 0.55) {
+            return { fg: 'var(--orca-fg, #cfd4dc)', metric: '#b6bcc8', muted: '#8b92a0' }
+          }
+          return { fg: trimmed, metric: trimmed, muted: '#8b92a0' }
+        }
+
         function applySettingsVisual() {
           const s = state.snapshot?.settings
           if (!s) return
           document.body.setAttribute('data-mode', s.colorMode || 'stealth')
-          if (s.stealthColor) {
-            document.documentElement.style.setProperty('--stealth-color', s.stealthColor)
-          }
+          const palette = resolveStealthPalette(s.stealthColor, isLightTheme())
+          document.documentElement.style.setProperty('--stealth-fg', palette.fg)
+          document.documentElement.style.setProperty('--stealth-metric', palette.metric)
+          document.documentElement.style.setProperty('--stealth-muted', palette.muted)
           const modeMap = { stealth: '摸鱼', standard: '红绿', minimal: '极简' }
           elBtnMode.textContent = modeMap[s.colorMode] || '摸鱼'
           const showSb = s.showStatusBar !== false
@@ -1683,9 +1786,11 @@
 
           const mode = state.snapshot?.settings?.colorMode || 'stealth'
           const isStealth = mode !== 'standard'
+          const light = isLightTheme()
+          const mutedCanvasColor = light ? '#737a86' : '#8b92a0'
 
           if (state.intradayLoading) {
-            ctx.fillStyle = '#86909c'
+            ctx.fillStyle = mutedCanvasColor
             ctx.font = '11px sans-serif'
             ctx.textAlign = 'center'
             ctx.fillText('正在加载分时走势...', w / 2, h / 2)
@@ -1694,7 +1799,7 @@
 
           const series = state.intraday
           if (!series || !series.points || series.points.length === 0) {
-            ctx.fillStyle = '#86909c'
+            ctx.fillStyle = mutedCanvasColor
             ctx.font = '11px sans-serif'
             ctx.textAlign = 'center'
             ctx.fillText('暂无分时数据', w / 2, h / 2)
@@ -1727,7 +1832,7 @@
           // 昨收基准虚线
           const baseY = yAt(prevClose)
           ctx.save()
-          ctx.strokeStyle = 'rgba(134, 144, 156, 0.35)'
+          ctx.strokeStyle = light ? 'rgba(115, 122, 134, 0.35)' : 'rgba(139, 146, 160, 0.35)'
           ctx.setLineDash([3, 3])
           ctx.lineWidth = 1
           ctx.beginPath()
@@ -1744,7 +1849,7 @@
             const bh = Math.max(1, (p.volume / maxVol) * volH)
             const x = xAt(i)
             if (isStealth) {
-              ctx.fillStyle = 'rgba(120, 128, 140, 0.35)'
+              ctx.fillStyle = light ? 'rgba(82, 88, 100, 0.28)' : 'rgba(156, 163, 175, 0.32)'
             } else {
               ctx.fillStyle = p.price >= prevP ? 'rgba(240, 82, 82, 0.55)' : 'rgba(34, 197, 94, 0.55)'
             }
@@ -1753,7 +1858,11 @@
 
           // 均价线
           ctx.save()
-          ctx.strokeStyle = isStealth ? 'rgba(130, 136, 146, 0.55)' : 'rgba(245, 158, 11, 0.85)'
+          ctx.strokeStyle = isStealth
+            ? light
+              ? 'rgba(98, 106, 118, 0.6)'
+              : 'rgba(156, 163, 175, 0.65)'
+            : 'rgba(245, 158, 11, 0.85)'
           ctx.lineWidth = 1
           ctx.beginPath()
           for (let i = 0; i < pts.length; i++) {
@@ -1768,7 +1877,9 @@
           // 价格曲线 + 渐变填充
           const lastPrice = pts[pts.length - 1].price
           const lineColor = isStealth
-            ? '#88909c'
+            ? light
+              ? '#4b525e'
+              : '#c4cad4'
             : lastPrice >= prevClose
               ? '#f05252'
               : '#22c55e'
@@ -1790,7 +1901,9 @@
           ctx.lineTo(xAt(0), priceH)
           ctx.closePath()
           ctx.fillStyle = isStealth
-            ? 'rgba(136, 144, 156, 0.08)'
+            ? light
+              ? 'rgba(75, 82, 94, 0.1)'
+              : 'rgba(196, 202, 212, 0.12)'
             : lastPrice >= prevClose
               ? 'rgba(240, 82, 82, 0.1)'
               : 'rgba(34, 197, 94, 0.1)'
@@ -1803,7 +1916,7 @@
             const hx = xAt(state.hoverIndex)
             const hy = yAt(p.price)
             ctx.save()
-            ctx.strokeStyle = 'rgba(180, 190, 205, 0.55)'
+            ctx.strokeStyle = light ? 'rgba(82, 88, 100, 0.45)' : 'rgba(200, 206, 216, 0.55)'
             ctx.setLineDash([2, 2])
             ctx.lineWidth = 1
             ctx.beginPath()
@@ -2371,6 +2484,8 @@
 
           window.orca.on('theme', ({ colorScheme }) => {
             document.documentElement.setAttribute('data-theme', colorScheme || 'dark')
+            applySettingsVisual()
+            if (state.selectedCode) drawIntradayChart()
           })
 
           window.orca.plugin.on('quotes.updated', (payload) => {
