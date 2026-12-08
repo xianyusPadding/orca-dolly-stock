@@ -9,7 +9,9 @@
         --bg: var(--orca-bg, #14161a);
         --bg-elevated: var(--orca-surface, #1c1f26);
         --bg-hover: rgba(255, 255, 255, 0.05);
+        --bg-active: rgba(255, 255, 255, 0.1);
         --border: var(--orca-border, rgba(255, 255, 255, 0.08));
+        --border-active: rgba(255, 255, 255, 0.28);
         --fg: var(--orca-fg, #d8dde6);
         --fg-muted: var(--orca-fg-muted, #86909c);
         --accent: var(--orca-accent, #5b8ff9);
@@ -25,7 +27,9 @@
         --bg: var(--orca-bg, #f7f8fa);
         --bg-elevated: var(--orca-surface, #ffffff);
         --bg-hover: rgba(0, 0, 0, 0.04);
+        --bg-active: rgba(0, 0, 0, 0.07);
         --border: var(--orca-border, rgba(0, 0, 0, 0.1));
+        --border-active: rgba(0, 0, 0, 0.28);
         --fg: var(--orca-fg, #1f2329);
         --fg-muted: var(--orca-fg-muted, #646a73);
       }
@@ -139,8 +143,16 @@
       }
 
       .icon-btn.active {
-        border-color: var(--accent);
-        color: var(--accent);
+        background: var(--bg-active);
+        border-color: var(--border-active);
+        color: var(--fg);
+        font-weight: 500;
+      }
+
+      .icon-btn.active:hover {
+        background: var(--bg-active);
+        border-color: var(--border-active);
+        color: var(--fg);
       }
 
       /* Tabs */
@@ -872,12 +884,21 @@
 
       .sb-row-btn:hover {
         background: var(--bg-hover);
-        border-color: var(--accent);
+        border-color: var(--border-active);
+        color: var(--fg);
       }
 
       .sb-row-btn.active {
-        border-color: var(--accent);
-        color: var(--accent);
+        background: var(--bg-active);
+        border-color: var(--border-active);
+        color: var(--fg);
+        font-weight: 500;
+      }
+
+      .sb-row-btn.active:hover {
+        background: var(--bg-active);
+        border-color: var(--border-active);
+        color: var(--fg);
       }
 
       .sb-row-remove {
