@@ -4,6 +4,12 @@
   "name": "多莉看盘",
   "version": "0.1.0",
   "description": "Orca 原生 A 股/ETF 实时盯盘插件，支持摸鱼配色、状态栏盯盘、题材分组、盘中异动静默记录与分时图。",
+  "author": {
+    "name": "xianyusPadding",
+    "url": "https://github.com/xianyusPadding"
+  },
+  "repository": "https://github.com/xianyusPadding/orca-dolly-stock",
+  "homepage": "https://github.com/xianyusPadding/orca-dolly-stock",
   "license": "MIT",
   "icon": "assets/icon.png",
   "cover": {

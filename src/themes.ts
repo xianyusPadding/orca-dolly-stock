@@ -13,7 +13,7 @@ export const BUILTIN_THEMES: ThemeGroup[] = [
 ]
 
 /**
- * 面向常见龙头与主人自选股的代码种子预分组（支持一只股票归属多个题材）
+ * 面向常见行业龙头与热门标的的内置题材种子映射（支持一只股票归属多个题材）
  */
 const CODE_SEED_MAP: Record<string, string[]> = {
   // AI算力/光模块/PCB/液冷/服务器
