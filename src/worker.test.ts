@@ -1,6 +1,8 @@
-import { writeFileSync, unlinkSync } from 'node:fs'
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
 import { afterEach, assert, describe, mockHost, mountWorker, test } from 'orca/testing'
 import { AlertEngine } from './alerts'
 import {
@@ -1072,5 +1074,529 @@ describe('Worker RPC、命令与状态栏集成测试', () => {
     } finally {
       await worker.deactivate()
     }
+  })
+})
+
+describe('面板 IME 拼音输入与局部增量更新回归', () => {
+  const panelHtmlPath = join(dirname(fileURLToPath(import.meta.url)), 'panel.html')
+  const panelHtml = readFileSync(panelHtmlPath, 'utf8')
+  const scriptMatch = panelHtml.match(/<script>([\s\S]*?)<\/script>/)
+  const panelScript = scriptMatch ? scriptMatch[1] : ''
+
+  test('panel.html 脚本语法合法且包含 IME 组合态与局部增量更新关键逻辑', () => {
+    assert.ok(panelScript.length > 0, '应能提取 panel.html 内联脚本')
+    // 校验内联 JS 语法无误
+    assert.doesNotThrow(() => new vm.Script(panelScript))
+
+    // 1. 状态栏选股搜索框 IME 保护与局部更新
+    assert.ok(panelScript.includes('sbPickerComposing'))
+    assert.ok(panelScript.includes("addEventListener('compositionstart'"))
+    assert.ok(panelScript.includes("addEventListener('compositionend'"))
+    assert.ok(panelScript.includes('e.isComposing || state.sbPickerComposing'))
+    assert.ok(panelScript.includes('function renderSlotPickerOptionsHtml('))
+    assert.ok(panelScript.includes('function updateSlotPickerOptions('))
+    assert.ok(panelScript.includes('data-sb-picker-slot='))
+    assert.ok(panelScript.includes('data-sb-picker-mode='))
+
+    // 2. 顶部主搜索框 IME 保护
+    assert.ok(panelScript.includes('searchComposing'))
+    assert.ok(panelScript.includes('e.isComposing || state.searchComposing'))
+
+    // 3. 题材 Tab 复用工具栏与详情抽屉预警输入框焦点保护
+    assert.ok(panelScript.includes('theme-cards-list'))
+    assert.ok(panelScript.includes("elContent.querySelector('#new-theme-input')"))
+    assert.ok(panelScript.includes('lastDetailCode'))
+    assert.ok(panelScript.includes('activeEl !== elRuleHigh'))
+  })
+
+  test('沙箱 DOM 回归：#sb-picker-search 拼音组字与 3 秒刷新不重建 DOM，#new-theme-input 与预警输入框不被重置', async () => {
+    class MockClassList {
+      private set = new Set<string>()
+      add(...cls: string[]) {
+        for (const c of cls) this.set.add(c)
+      }
+      remove(...cls: string[]) {
+        for (const c of cls) this.set.delete(c)
+      }
+      toggle(c: string, force?: boolean) {
+        if (force === undefined) {
+          if (this.set.has(c)) {
+            this.set.delete(c)
+            return false
+          }
+          this.set.add(c)
+          return true
+        }
+        if (force) this.set.add(c)
+        else this.set.delete(c)
+        return force
+      }
+      contains(c: string) {
+        return this.set.has(c)
+      }
+    }
+
+    type Listener = (ev: Record<string, unknown>) => unknown
+
+    class MockElement {
+      id: string
+      className = ''
+      classList = new MockClassList()
+      style: Record<string, string> = { setProperty: () => {} } as unknown as Record<string, string>
+      textContent = ''
+      value = ''
+      title = ''
+      disabled = false
+      selectionStart: number | null = 0
+      selectionEnd: number | null = 0
+      attrs = new Map<string, string>()
+      listeners = new Map<string, Listener[]>()
+      innerHTMLWrites = 0
+      private _innerHTML = ''
+      onInnerHTMLSet?: (html: string) => void
+      querySelectorImpl?: (sel: string) => MockElement | null
+      querySelectorAllImpl?: (sel: string) => MockElement[]
+
+      constructor(id = '') {
+        this.id = id
+        const styleObj: Record<string, unknown> = {}
+        styleObj.setProperty = (k: string, v: string) => {
+          styleObj[k] = v
+        }
+        this.style = styleObj as Record<string, string>
+      }
+
+      get innerHTML() {
+        return this._innerHTML
+      }
+
+      set innerHTML(val: string) {
+        this._innerHTML = String(val)
+        this.innerHTMLWrites += 1
+        this.onInnerHTMLSet?.(this._innerHTML)
+      }
+
+      getAttribute(k: string) {
+        return this.attrs.get(k) ?? null
+      }
+
+      setAttribute(k: string, v: string) {
+        this.attrs.set(k, String(v))
+      }
+
+      addEventListener(type: string, fn: Listener) {
+        const list = this.listeners.get(type) ?? []
+        list.push(fn)
+        this.listeners.set(type, list)
+      }
+
+      dispatch(type: string, ev: Record<string, unknown> = {}) {
+        const list = this.listeners.get(type) ?? []
+        for (const fn of list) {
+          fn({ target: this, stopPropagation: () => {}, preventDefault: () => {}, ...ev })
+        }
+      }
+
+      focus() {
+        mockDoc.activeElement = this
+      }
+
+      setSelectionRange(start: number, end: number) {
+        this.selectionStart = start
+        this.selectionEnd = end
+      }
+
+      querySelector(sel: string): MockElement | null {
+        return this.querySelectorImpl ? this.querySelectorImpl(sel) : null
+      }
+
+      querySelectorAll(sel: string): MockElement[] {
+        return this.querySelectorAllImpl ? this.querySelectorAllImpl(sel) : []
+      }
+
+      closest(_sel: string): MockElement | null {
+        return null
+      }
+
+      getContext() {
+        return null
+      }
+
+      getBoundingClientRect() {
+        return { width: 0, height: 0, left: 0, top: 0 }
+      }
+    }
+
+    const elements = new Map<string, MockElement>()
+    const getOrCreate = (id: string) => {
+      let el = elements.get(id)
+      if (!el) {
+        el = new MockElement(id)
+        elements.set(id, el)
+      }
+      return el
+    }
+
+    const staticIds = [
+      'content',
+      'search-input',
+      'sort-select',
+      'btn-mode',
+      'btn-statusbar',
+      'btn-refresh',
+      'btn-import',
+      'btn-toggle-add',
+      'sb-popover-backdrop',
+      'sb-popover',
+      'sb-popover-sub',
+      'btn-sb-popover-close',
+      'btn-sb-toggle-visible',
+      'sb-section-title',
+      'btn-sb-add-slot',
+      'sb-current-list',
+      'btn-sb-refresh',
+      'btn-sb-mode',
+      'add-bar',
+      'add-code-input',
+      'btn-add-confirm',
+      'toast',
+      'status-meta',
+      'count-all',
+      'count-themes',
+      'count-alerts',
+      'detail-drawer',
+      'intraday-canvas',
+      'chart-tooltip',
+      'detail-name',
+      'detail-code',
+      'detail-price',
+      'btn-detail-pin',
+      'btn-detail-close',
+      'detail-metrics',
+      'rule-high',
+      'rule-low',
+      'rule-pct',
+      'btn-rule-save',
+      'btn-rule-clear',
+      'detail-themes'
+    ]
+    for (const id of staticIds) getOrCreate(id)
+
+    const tabAllBtn = new MockElement()
+    tabAllBtn.setAttribute('data-tab', 'all')
+    const tabThemesBtn = new MockElement()
+    tabThemesBtn.setAttribute('data-tab', 'themes')
+    const tabAlertsBtn = new MockElement()
+    tabAlertsBtn.setAttribute('data-tab', 'alerts')
+
+    // 追踪动态挂载的子节点：sb-current-list 内部与 themes tab 内部
+    let mountedPicker: MockElement | null = null
+    let mountedPickerSearch: MockElement | null = null
+    let mountedPickerOptions: MockElement | null = null
+    let mountedSbItems: MockElement[] = []
+
+    const elSbCurrentList = getOrCreate('sb-current-list')
+    elSbCurrentList.onInnerHTMLSet = (html) => {
+      mountedSbItems = []
+      const itemRegex = /data-sb-index="(\d+)"\s+data-sb-code="([^"]+)"/g
+      let m: RegExpExecArray | null
+      while ((m = itemRegex.exec(html)) !== null) {
+        const item = new MockElement()
+        item.setAttribute('data-sb-index', m[1])
+        item.setAttribute('data-sb-code', m[2])
+        const row = new MockElement()
+        const info = new MockElement()
+        const pct = new MockElement()
+        item.querySelectorImpl = (sel) => {
+          if (sel === '.sb-current-row') return row
+          if (sel === '.sb-item-info') return info
+          if (sel === '.sb-current-row > .pct') return pct
+          return null
+        }
+        mountedSbItems.push(item)
+      }
+
+      const pickerMatch = html.match(/data-sb-picker-slot="(\d+)"\s+data-sb-picker-mode="(add|replace)"/)
+      if (pickerMatch) {
+        mountedPicker = new MockElement()
+        mountedPicker.setAttribute('data-sb-picker-slot', pickerMatch[1])
+        mountedPicker.setAttribute('data-sb-picker-mode', pickerMatch[2])
+        mountedPickerSearch = new MockElement('sb-picker-search')
+        mountedPickerOptions = new MockElement()
+        const optMatch = html.match(/<div class="sb-picker-options">([\s\S]*?)<\/div>/)
+        if (optMatch) {
+          mountedPickerOptions.innerHTML = optMatch[1]
+          mountedPickerOptions.innerHTMLWrites = 1
+        }
+        mountedPicker.querySelectorImpl = (sel) => (sel === '.sb-picker-options' ? mountedPickerOptions : null)
+        elements.set('sb-picker-search', mountedPickerSearch)
+      } else {
+        mountedPicker = null
+        mountedPickerSearch = null
+        mountedPickerOptions = null
+        elements.delete('sb-picker-search')
+      }
+    }
+    elSbCurrentList.querySelectorImpl = (sel) => (sel === '.sb-slot-picker' ? mountedPicker : null)
+    elSbCurrentList.querySelectorAllImpl = (sel) => (sel === '.sb-current-item[data-sb-code]' ? mountedSbItems : [])
+
+    let mountedNewThemeInput: MockElement | null = null
+    let mountedThemeCardsList: MockElement | null = null
+    const elContent = getOrCreate('content')
+    elContent.onInnerHTMLSet = (html) => {
+      if (html.includes('id="new-theme-input"') && html.includes('id="theme-cards-list"')) {
+        mountedNewThemeInput = new MockElement('new-theme-input')
+        mountedThemeCardsList = new MockElement('theme-cards-list')
+        elements.set('new-theme-input', mountedNewThemeInput)
+        elements.set('theme-cards-list', mountedThemeCardsList)
+      } else {
+        mountedNewThemeInput = null
+        mountedThemeCardsList = null
+        elements.delete('new-theme-input')
+        elements.delete('theme-cards-list')
+      }
+    }
+    elContent.querySelectorImpl = (sel) => {
+      if (sel === '#new-theme-input') return mountedNewThemeInput
+      if (sel === '#theme-cards-list') return mountedThemeCardsList
+      return null
+    }
+
+    const mockDoc = {
+      documentElement: new MockElement(),
+      body: new MockElement(),
+      activeElement: null as MockElement | null,
+      getElementById: (id: string) => elements.get(id) ?? null,
+      querySelectorAll: (sel: string) => (sel === '.tab-btn' ? [tabAllBtn, tabThemesBtn, tabAlertsBtn] : [])
+    }
+
+    const pluginEventHandlers = new Map<string, (payload: unknown) => void>()
+    const initialSnapshot = {
+      watchlist: ['sh688183', 'sz300454', 'sh588170'],
+      statusBarCodes: ['sh688183', 'sz300454'],
+      quotes: [
+        {
+          code: 'sh688183',
+          name: '生益电子',
+          price: 82.8,
+          prevClose: 89.03,
+          open: 91,
+          high: 91,
+          low: 82.28,
+          change: -6.23,
+          changePct: -7.0,
+          volume: 165113,
+          amount: 142690,
+          turnover: 1.97,
+          pe: 31.38,
+          marketCap: 712.3,
+          time: '20261209140000'
+        },
+        {
+          code: 'sz300454',
+          name: '深信服',
+          price: 146.5,
+          prevClose: 138.02,
+          open: 139,
+          high: 148,
+          low: 138,
+          change: 8.48,
+          changePct: 6.14,
+          volume: 191515,
+          amount: 259883,
+          turnover: 5.12,
+          pe: 88.5,
+          marketCap: 612,
+          time: '20261209140000'
+        },
+        {
+          code: 'sh588170',
+          name: '科创半导体ETF华夏',
+          price: 0.792,
+          prevClose: 0.807,
+          open: 0.821,
+          high: 0.831,
+          low: 0.789,
+          change: -0.015,
+          changePct: -1.86,
+          volume: 1773945,
+          amount: 1432470,
+          turnover: 23.7,
+          pe: null,
+          marketCap: 592.7,
+          time: '20261209140000'
+        }
+      ],
+      themes: [{ id: 'ai-compute', name: 'AI算力', builtin: true }],
+      stockThemes: { sh688183: ['ai-compute'] },
+      themeStats: [
+        {
+          id: 'ai-compute',
+          name: 'AI算力',
+          builtin: true,
+          codes: ['sh688183'],
+          count: 1,
+          avgChangePct: -7.0,
+          upCount: 0,
+          downCount: 1,
+          leader: { code: 'sh688183', name: '生益电子', changePct: -7.0 }
+        }
+      ],
+      alertRules: {
+        sz300454: { targetHigh: 150, targetLow: 120, customChangePct: 5 },
+        sh688183: { targetHigh: 95, targetLow: 75, customChangePct: 4 }
+      },
+      alerts: [],
+      settings: { ...BASE_SETTINGS },
+      lastUpdatedAt: Date.now(),
+      isTradingHours: true,
+      source: 'tencent',
+      lastError: null
+    }
+
+    const mockWindow: Record<string, unknown> = {
+      devicePixelRatio: 1,
+      addEventListener: () => {},
+      orca: {
+        on: () => {},
+        plugin: {
+          on: (event: string, fn: (payload: unknown) => void) => {
+            pluginEventHandlers.set(event, fn)
+          },
+          request: async (method: string) => {
+            if (method === 'stock.getSnapshot') return structuredClone(initialSnapshot)
+            if (method === 'stock.intraday') return { code: 'sz300454', prevClose: 138.02, points: [], source: 'tencent' }
+            return { ok: true, snapshot: structuredClone(initialSnapshot) }
+          }
+        }
+      }
+    }
+
+    vm.runInNewContext(panelScript, {
+      window: mockWindow,
+      document: mockDoc,
+      setTimeout,
+      clearTimeout,
+      Date,
+      Map,
+      Set,
+      Array,
+      Number,
+      String,
+      Boolean,
+      Math,
+      RegExp
+    })
+
+    // 等待 bootstrap 异步初始化完成
+    await new Promise((r) => setTimeout(r, 10))
+
+    // 场景 1：打开状态栏悬浮窗并点击槽位 0「切换」展开 #sb-picker-search
+    pluginEventHandlers.get('statusbar.popover')?.({ open: true, sourceSlot: 0 })
+    const replaceBtn = new MockElement()
+    replaceBtn.setAttribute('data-sb-replace-slot', '0')
+    elSbCurrentList.dispatch('click', {
+      target: { closest: (sel: string) => (sel === '[data-sb-replace-slot]' ? replaceBtn : null) }
+    })
+
+    assert.ok(mountedPickerSearch, '展开切换后应挂载 #sb-picker-search')
+    const searchNodeBefore = mountedPickerSearch!
+    const listWritesAfterOpen = elSbCurrentList.innerHTMLWrites
+    const optWritesAfterOpen = mountedPickerOptions!.innerHTMLWrites
+
+    // 模拟拼音输入法组字过程：compositionstart -> input(isComposing: true)
+    elSbCurrentList.dispatch('compositionstart', { target: searchNodeBefore })
+    searchNodeBefore.value = "shen'xin'fu"
+    elSbCurrentList.dispatch('input', { target: searchNodeBefore, isComposing: true })
+
+    assert.equal(elSbCurrentList.innerHTMLWrites, listWritesAfterOpen, '拼音组字期间绝不重绘 elSbCurrentList')
+    assert.equal(mountedPickerOptions!.innerHTMLWrites, optWritesAfterOpen, '拼音组字期间绝不刷新候选列表')
+
+    // 模拟组字中途 3 秒 quotes.updated 推送到达
+    const updatedQuotes = structuredClone(initialSnapshot.quotes)
+    updatedQuotes[0].changePct = -5.25
+    updatedQuotes[1].changePct = 7.88
+    pluginEventHandlers.get('quotes.updated')?.({
+      quotes: updatedQuotes,
+      lastUpdatedAt: Date.now(),
+      isTradingHours: true,
+      source: 'tencent',
+      lastError: null
+    })
+
+    assert.equal(elSbCurrentList.innerHTMLWrites, listWritesAfterOpen, '3 秒行情刷新绝不重建 elSbCurrentList.innerHTML')
+    assert.equal(mountedPickerSearch, searchNodeBefore, '#sb-picker-search 节点实例应保持不变')
+    assert.equal(mountedSbItems[0].querySelector('.sb-current-row > .pct')?.textContent, '-5.25%', '槽位行涨跌幅应原地更新')
+    assert.equal(mountedPickerOptions!.innerHTMLWrites, optWritesAfterOpen, '组字期间 3 秒刷新不覆盖候选列表')
+
+    // 模拟拼音上屏：compositionend
+    searchNodeBefore.value = '深信服'
+    elSbCurrentList.dispatch('compositionend', { target: searchNodeBefore })
+
+    assert.equal(elSbCurrentList.innerHTMLWrites, listWritesAfterOpen, 'compositionend 仅局部更新候选列表，不重建外层列表')
+    assert.equal(mountedPickerSearch, searchNodeBefore, 'compositionend 后 #sb-picker-search 节点不变')
+    assert.ok(mountedPickerOptions!.innerHTML.includes('深信服'), '候选列表应包含匹配结果「深信服」')
+    assert.equal(mountedPickerOptions!.innerHTML.includes('生益电子'), false, '候选列表应过滤掉不匹配股票')
+
+    // 上屏完成后再次收到 3 秒 quotes.updated：仍原地更新，且刷新候选列表中的涨跌幅
+    const updatedQuotes2 = structuredClone(updatedQuotes)
+    updatedQuotes2[1].changePct = 8.12
+    pluginEventHandlers.get('quotes.updated')?.({
+      quotes: updatedQuotes2,
+      lastUpdatedAt: Date.now(),
+      isTradingHours: true,
+      source: 'tencent',
+      lastError: null
+    })
+    assert.equal(elSbCurrentList.innerHTMLWrites, listWritesAfterOpen, '非组字态 3 秒刷新依然走原地增量更新')
+    assert.ok(mountedPickerOptions!.innerHTML.includes('+8.12%'), '候选列表应同步最新涨跌幅')
+
+    // 场景 2：题材 Tab 复用工具栏，3 秒刷新不清空 #new-theme-input
+    tabThemesBtn.dispatch('click')
+    assert.ok(mountedNewThemeInput, '切换到题材 Tab 后应挂载 #new-theme-input')
+    const themeInputBefore = mountedNewThemeInput!
+    themeInputBefore.value = '商业航天'
+    const contentWritesAfterThemes = elContent.innerHTMLWrites
+    const cardsWritesBefore = mountedThemeCardsList!.innerHTMLWrites
+
+    pluginEventHandlers.get('quotes.updated')?.({
+      quotes: updatedQuotes2,
+      lastUpdatedAt: Date.now(),
+      isTradingHours: true,
+      source: 'tencent',
+      lastError: null
+    })
+    assert.equal(elContent.innerHTMLWrites, contentWritesAfterThemes, '题材 Tab 3 秒刷新不应重写 elContent.innerHTML')
+    assert.equal(mountedNewThemeInput, themeInputBefore, '#new-theme-input 节点应保持复用')
+    assert.equal(themeInputBefore.value, '商业航天', '正在输入的题材分组名不应被清空')
+    assert.equal(mountedThemeCardsList!.innerHTMLWrites, cardsWritesBefore + 1, '仅刷新 #theme-cards-list')
+
+    // 场景 3：详情抽屉预警规则输入框聚焦时不被 3 秒刷新覆盖，切换标的时正常同步
+    const stockRowSz = new MockElement()
+    stockRowSz.setAttribute('data-code', 'sz300454')
+    elContent.dispatch('click', {
+      target: { closest: () => stockRowSz }
+    })
+    const elRuleHigh = getOrCreate('rule-high')
+    assert.equal(elRuleHigh.value, '150')
+    elRuleHigh.focus()
+    elRuleHigh.value = '168'
+
+    pluginEventHandlers.get('quotes.updated')?.({
+      quotes: updatedQuotes2,
+      lastUpdatedAt: Date.now(),
+      isTradingHours: true,
+      source: 'tencent',
+      lastError: null
+    })
+    assert.equal(elRuleHigh.value, '168', '聚焦输入目标价时 3 秒刷新不得覆盖用户输入')
+
+    // 切换选中另一只股票时应同步为新标的规则
+    const stockRowSh = new MockElement()
+    stockRowSh.setAttribute('data-code', 'sh688183')
+    elContent.dispatch('click', {
+      target: { closest: () => stockRowSh }
+    })
+    assert.equal(elRuleHigh.value, '95', '切换个股后预警输入框应同步新标的规则')
   })
 })

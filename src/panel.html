@@ -1196,8 +1196,10 @@
           snapshot: null,
           tab: 'all',
           search: '',
+          searchComposing: false,
           sort: 'pct-desc',
           selectedCode: null,
+          lastDetailCode: null,
           expandedThemes: new Set(['ai-compute', 'semiconductor', 'robotics']),
           intraday: null,
           intradayLoading: false,
@@ -1206,6 +1208,7 @@
           sbFocusSlot: null,
           sbEditingSlot: null,
           sbPickerSearch: '',
+          sbPickerComposing: false,
           sbDrag: null
         }
 
@@ -1365,9 +1368,11 @@
             cleanupStatusBarDrag()
             state.sbEditingSlot = null
             state.sbPickerSearch = ''
+            state.sbPickerComposing = false
           } else {
             state.sbEditingSlot = null
             state.sbPickerSearch = ''
+            state.sbPickerComposing = false
             if (typeof sourceSlot === 'number' && sourceSlot >= 0 && sourceSlot < 5) {
               state.sbFocusSlot = sourceSlot
             } else if (sourceSlot === null) {
@@ -1378,7 +1383,7 @@
           renderStatusBarPopover()
         }
 
-        function renderSlotPickerHtml(slotIdx, barCodes, watchlist, qMap, isAddMode) {
+        function renderSlotPickerOptionsHtml(slotIdx, barCodes, watchlist, qMap, isAddMode) {
           const kw = state.sbPickerSearch.trim().toLowerCase()
           const candidates = watchlist.filter((code) => {
             if (!kw) return true
@@ -1387,42 +1392,48 @@
             return code.toLowerCase().includes(kw) || name.includes(kw)
           })
 
-          const optionsHtml =
-            candidates.length === 0
-              ? '<div class="empty-state" style="padding:10px;">未找到匹配的自选股</div>'
-              : candidates
-                  .map((code) => {
-                    const q = qMap.get(code)
-                    const name = q ? q.name : code
-                    const pctText = q ? formatPct(q.changePct) : '--'
-                    const pctCls = q ? dirClass(q.changePct) : 'flat'
-                    const barIdx = barCodes.indexOf(code)
-                    const isCurrentSlot = !isAddMode && barIdx === slotIdx
-                    const inBarCls = barIdx !== -1 ? ' in-bar' : ''
-                    let tag = isAddMode ? '添加' : '替换'
-                    if (isCurrentSlot) {
-                      tag = '当前'
-                    } else if (barIdx !== -1) {
-                      tag = isAddMode ? `已在槽位${barIdx + 1}` : `槽位${barIdx + 1}·互换`
-                    }
-                    return `
-                      <button
-                        type="button"
-                        class="sb-stock-option${inBarCls}"
-                        data-sb-pick="${escapeHtml(code)}"
-                        data-sb-pick-slot="${slotIdx}"
-                        title="${escapeHtml(name)} (${escapeHtml(code)})"
-                      >
-                        <span>${escapeHtml(name)} <span class="code-sub">${escapeHtml(code.slice(2))}</span></span>
-                        <span class="pct ${pctCls}">${pctText}</span>
-                        <span class="sb-stock-tag">${tag}</span>
-                      </button>
-                    `
-                  })
-                  .join('')
+          if (candidates.length === 0) {
+            return '<div class="empty-state" style="padding:10px;">未找到匹配的自选股</div>'
+          }
+
+          return candidates
+            .map((code) => {
+              const q = qMap.get(code)
+              const name = q ? q.name : code
+              const pctText = q ? formatPct(q.changePct) : '--'
+              const pctCls = q ? dirClass(q.changePct) : 'flat'
+              const barIdx = barCodes.indexOf(code)
+              const isCurrentSlot = !isAddMode && barIdx === slotIdx
+              const inBarCls = barIdx !== -1 ? ' in-bar' : ''
+              let tag = isAddMode ? '添加' : '替换'
+              if (isCurrentSlot) {
+                tag = '当前'
+              } else if (barIdx !== -1) {
+                tag = isAddMode ? `已在槽位${barIdx + 1}` : `槽位${barIdx + 1}·互换`
+              }
+              return `
+                <button
+                  type="button"
+                  class="sb-stock-option${inBarCls}"
+                  data-sb-pick="${escapeHtml(code)}"
+                  data-sb-pick-slot="${slotIdx}"
+                  title="${escapeHtml(name)} (${escapeHtml(code)})"
+                >
+                  <span>${escapeHtml(name)} <span class="code-sub">${escapeHtml(code.slice(2))}</span></span>
+                  <span class="pct ${pctCls}">${pctText}</span>
+                  <span class="sb-stock-tag">${tag}</span>
+                </button>
+              `
+            })
+            .join('')
+        }
+
+        function renderSlotPickerHtml(slotIdx, barCodes, watchlist, qMap, isAddMode) {
+          const optionsHtml = renderSlotPickerOptionsHtml(slotIdx, barCodes, watchlist, qMap, isAddMode)
+          const mode = isAddMode ? 'add' : 'replace'
 
           return `
-            <div class="sb-slot-picker">
+            <div class="sb-slot-picker" data-sb-picker-slot="${slotIdx}" data-sb-picker-mode="${mode}">
               <div class="sb-picker-head">
                 <input
                   id="sb-picker-search"
@@ -1438,17 +1449,29 @@
           `
         }
 
+        function updateSlotPickerOptions() {
+          if (!state.sbPopoverOpen || !state.snapshot || state.sbEditingSlot === null) return
+          const pickerEl = elSbCurrentList.querySelector('.sb-slot-picker')
+          if (!pickerEl) return
+          const optionsEl = pickerEl.querySelector('.sb-picker-options')
+          if (!optionsEl) return
+
+          const snap = state.snapshot
+          const barCodes = snap.statusBarCodes || []
+          const watchlist = snap.watchlist || []
+          const qMap = new Map((snap.quotes || []).map((q) => [q.code, q]))
+          const slotIdx = Number(pickerEl.getAttribute('data-sb-picker-slot'))
+          const isAddMode = pickerEl.getAttribute('data-sb-picker-mode') === 'add'
+          if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx > 4) return
+
+          optionsEl.innerHTML = renderSlotPickerOptionsHtml(slotIdx, barCodes, watchlist, qMap, isAddMode)
+        }
+
         function renderStatusBarPopover() {
           elSbBackdrop.classList.toggle('open', state.sbPopoverOpen)
           elSbPopover.classList.toggle('open', state.sbPopoverOpen)
           if (!state.sbPopoverOpen || !state.snapshot) return
           if (state.sbDrag?.active) return
-
-          const activeSearchEl = document.activeElement && document.activeElement.id === 'sb-picker-search'
-            ? document.activeElement
-            : null
-          const savedSelStart = activeSearchEl ? activeSearchEl.selectionStart : null
-          const savedSelEnd = activeSearchEl ? activeSearchEl.selectionEnd : null
 
           const snap = state.snapshot
           const showSb = snap.settings?.showStatusBar !== false
@@ -1471,7 +1494,72 @@
 
           if (state.sbEditingSlot !== null && state.sbEditingSlot > Math.min(4, barCodes.length)) {
             state.sbEditingSlot = null
+            state.sbPickerComposing = false
           }
+
+          // 当选股搜索框已挂载且槽位、模式与列表顺序未变化时，执行原地增量更新，绝不重建 DOM 打断 IME 拼音输入
+          if (state.sbEditingSlot !== null) {
+            const expectedIsAddMode = state.sbEditingSlot === barCodes.length && barCodes.length < 5
+            const expectedMode = expectedIsAddMode ? 'add' : 'replace'
+            const existingPicker = elSbCurrentList.querySelector('.sb-slot-picker')
+            const existingSearch = $('sb-picker-search')
+            const existingItems = Array.from(elSbCurrentList.querySelectorAll('.sb-current-item[data-sb-code]'))
+            const sameOrder =
+              existingItems.length === barCodes.length &&
+              existingItems.every((el, idx) => el.getAttribute('data-sb-code') === barCodes[idx])
+
+            if (
+              existingPicker &&
+              existingSearch &&
+              Number(existingPicker.getAttribute('data-sb-picker-slot')) === state.sbEditingSlot &&
+              existingPicker.getAttribute('data-sb-picker-mode') === expectedMode &&
+              sameOrder
+            ) {
+              existingItems.forEach((itemEl, idx) => {
+                const code = barCodes[idx]
+                const q = qMap.get(code)
+                const name = q ? q.name : code
+                const pctText = q ? formatPct(q.changePct) : '--'
+                const pctCls = q ? dirClass(q.changePct) : 'flat'
+                const isFocused = state.sbFocusSlot === idx
+
+                const rowEl = itemEl.querySelector('.sb-current-row')
+                if (rowEl) {
+                  rowEl.classList.toggle('focused', isFocused)
+                }
+                const infoEl = itemEl.querySelector('.sb-item-info')
+                if (infoEl) {
+                  infoEl.title = `${name} (${code})`
+                  infoEl.innerHTML = `${escapeHtml(name)} <span class="code-sub">${escapeHtml(code.slice(2))}</span>`
+                }
+                const pctEl = itemEl.querySelector('.sb-current-row > .pct')
+                if (pctEl) {
+                  pctEl.textContent = pctText
+                  pctEl.className = `pct ${pctCls}`
+                }
+              })
+
+              if (!state.sbPickerComposing) {
+                const optionsEl = existingPicker.querySelector('.sb-picker-options')
+                if (optionsEl) {
+                  optionsEl.innerHTML = renderSlotPickerOptionsHtml(
+                    state.sbEditingSlot,
+                    barCodes,
+                    watchlist,
+                    qMap,
+                    expectedIsAddMode
+                  )
+                }
+              }
+              return
+            }
+          }
+
+          const activeSearchEl = document.activeElement && document.activeElement.id === 'sb-picker-search'
+            ? document.activeElement
+            : null
+          const savedSelStart = activeSearchEl ? activeSearchEl.selectionStart : null
+          const savedSelEnd = activeSearchEl ? activeSearchEl.selectionEnd : null
 
           if (barCodes.length === 0) {
             if (state.sbEditingSlot === 0) {
@@ -1619,56 +1707,62 @@
         function renderThemesTab() {
           const snap = state.snapshot
           const stats = snap.themeStats || []
+          const cardsHtml =
+            stats.length === 0
+              ? '<div class="empty-state">暂无题材分组</div>'
+              : stats
+                  .map((t) => {
+                    const expanded = state.expandedThemes.has(t.id)
+                    const cls = dirClass(t.avgChangePct)
+                    const leaderText = t.leader
+                      ? `龙一: ${escapeHtml(t.leader.name)} ${formatPct(t.leader.changePct)}`
+                      : '暂无报价'
+                    const rowsHtml = expanded
+                      ? getFilteredQuotes(t.codes).map(renderStockRowHtml).join('') ||
+                        '<div class="empty-state" style="padding:8px;">组内暂无匹配股票</div>'
+                      : ''
+                    const delBtn =
+                      !t.builtin && t.id !== '__ungrouped__'
+                        ? `<button class="mini-btn" data-action="delete-theme" data-theme-id="${escapeHtml(t.id)}" title="删除自定义分组">🗑</button>`
+                        : ''
+                    return `
+                      <div class="theme-card${expanded ? ' expanded' : ''}" data-theme-id="${escapeHtml(t.id)}">
+                        <div class="theme-header" data-action="toggle-theme" data-theme-id="${escapeHtml(t.id)}">
+                          <div class="theme-left">
+                            <span>${expanded ? '▾' : '▸'}</span>
+                            <span class="theme-name">${escapeHtml(t.name)}</span>
+                            <span class="badge">${t.count}</span>
+                          </div>
+                          <div class="theme-right">
+                            <span class="${cls}">${formatPct(t.avgChangePct)}</span>
+                            ${delBtn}
+                          </div>
+                        </div>
+                        <div class="theme-sub">
+                          <span>涨 ${t.upCount} / 跌 ${t.downCount}</span>
+                          <span>${leaderText}</span>
+                        </div>
+                        <div class="theme-body">${rowsHtml}</div>
+                      </div>
+                    `
+                  })
+                  .join('')
+
+          // 若题材工具栏已挂载，仅刷新卡片列表容器，避免 3 秒行情推送重置 #new-theme-input 与拼音输入态
+          const existingInput = elContent.querySelector('#new-theme-input')
+          const existingList = elContent.querySelector('#theme-cards-list')
+          if (existingInput && existingList) {
+            existingList.innerHTML = cardsHtml
+            return
+          }
+
           const toolbar = `
             <div class="theme-toolbar">
               <input id="new-theme-input" class="search-input" type="text" placeholder="新建题材分组名称..." />
               <button id="btn-theme-create" class="icon-btn active">+分组</button>
             </div>
           `
-          if (stats.length === 0) {
-            elContent.innerHTML = toolbar + '<div class="empty-state">暂无题材分组</div>'
-            return
-          }
-
-          const cards = stats
-            .map((t) => {
-              const expanded = state.expandedThemes.has(t.id)
-              const cls = dirClass(t.avgChangePct)
-              const leaderText = t.leader
-                ? `龙一: ${escapeHtml(t.leader.name)} ${formatPct(t.leader.changePct)}`
-                : '暂无报价'
-              const rowsHtml = expanded
-                ? getFilteredQuotes(t.codes).map(renderStockRowHtml).join('') ||
-                  '<div class="empty-state" style="padding:8px;">组内暂无匹配股票</div>'
-                : ''
-              const delBtn =
-                !t.builtin && t.id !== '__ungrouped__'
-                  ? `<button class="mini-btn" data-action="delete-theme" data-theme-id="${escapeHtml(t.id)}" title="删除自定义分组">🗑</button>`
-                  : ''
-              return `
-                <div class="theme-card${expanded ? ' expanded' : ''}" data-theme-id="${escapeHtml(t.id)}">
-                  <div class="theme-header" data-action="toggle-theme" data-theme-id="${escapeHtml(t.id)}">
-                    <div class="theme-left">
-                      <span>${expanded ? '▾' : '▸'}</span>
-                      <span class="theme-name">${escapeHtml(t.name)}</span>
-                      <span class="badge">${t.count}</span>
-                    </div>
-                    <div class="theme-right">
-                      <span class="${cls}">${formatPct(t.avgChangePct)}</span>
-                      ${delBtn}
-                    </div>
-                  </div>
-                  <div class="theme-sub">
-                    <span>涨 ${t.upCount} / 跌 ${t.downCount}</span>
-                    <span>${leaderText}</span>
-                  </div>
-                  <div class="theme-body">${rowsHtml}</div>
-                </div>
-              `
-            })
-            .join('')
-
-          elContent.innerHTML = toolbar + cards
+          elContent.innerHTML = `${toolbar}<div id="theme-cards-list">${cardsHtml}</div>`
         }
 
         function renderAlertsTab() {
@@ -1725,14 +1819,19 @@
         function renderDetailDrawer() {
           const snap = state.snapshot
           if (!snap || !state.selectedCode) {
+            state.lastDetailCode = null
             elDrawer.classList.remove('open')
             return
           }
           const q = snap.quotes.find((item) => item.code === state.selectedCode)
           if (!q) {
+            state.lastDetailCode = null
             elDrawer.classList.remove('open')
             return
           }
+
+          const codeChanged = state.lastDetailCode !== q.code
+          state.lastDetailCode = q.code
 
           elDrawer.classList.add('open')
           $('detail-name').textContent = q.name
@@ -1755,9 +1854,19 @@
           `
 
           const rule = snap.alertRules[q.code] || {}
-          $('rule-high').value = rule.targetHigh != null ? String(rule.targetHigh) : ''
-          $('rule-low').value = rule.targetLow != null ? String(rule.targetLow) : ''
-          $('rule-pct').value = rule.customChangePct != null ? String(rule.customChangePct) : ''
+          const activeEl = document.activeElement
+          const elRuleHigh = $('rule-high')
+          const elRuleLow = $('rule-low')
+          const elRulePct = $('rule-pct')
+          if (codeChanged || activeEl !== elRuleHigh) {
+            elRuleHigh.value = rule.targetHigh != null ? String(rule.targetHigh) : ''
+          }
+          if (codeChanged || activeEl !== elRuleLow) {
+            elRuleLow.value = rule.targetLow != null ? String(rule.targetLow) : ''
+          }
+          if (codeChanged || activeEl !== elRulePct) {
+            elRulePct.value = rule.customChangePct != null ? String(rule.customChangePct) : ''
+          }
 
           const assigned = new Set(snap.stockThemes[q.code] || [])
           $('detail-themes').innerHTML = snap.themes
@@ -1969,7 +2078,18 @@
         }
 
         // 事件绑定
-        elSearch.addEventListener('input', () => {
+        elSearch.addEventListener('compositionstart', () => {
+          state.searchComposing = true
+        })
+
+        elSearch.addEventListener('compositionend', () => {
+          state.searchComposing = false
+          state.search = elSearch.value
+          render()
+        })
+
+        elSearch.addEventListener('input', (e) => {
+          if (e.isComposing || state.searchComposing) return
           state.search = elSearch.value
           render()
         })
@@ -2032,15 +2152,31 @@
           const targetSlot = barCodes.length
           state.sbEditingSlot = state.sbEditingSlot === targetSlot ? null : targetSlot
           state.sbPickerSearch = ''
+          state.sbPickerComposing = false
           renderStatusBarPopover()
           const input = $('sb-picker-search')
           if (input) input.focus()
         })
 
+        elSbCurrentList.addEventListener('compositionstart', (e) => {
+          if (e.target && e.target.id === 'sb-picker-search') {
+            state.sbPickerComposing = true
+          }
+        })
+
+        elSbCurrentList.addEventListener('compositionend', (e) => {
+          if (e.target && e.target.id === 'sb-picker-search') {
+            state.sbPickerComposing = false
+            state.sbPickerSearch = e.target.value
+            updateSlotPickerOptions()
+          }
+        })
+
         elSbCurrentList.addEventListener('input', (e) => {
           if (e.target && e.target.id === 'sb-picker-search') {
+            if (e.isComposing || state.sbPickerComposing) return
             state.sbPickerSearch = e.target.value
-            renderStatusBarPopover()
+            updateSlotPickerOptions()
           }
         })
 
@@ -2049,6 +2185,7 @@
           if (openAddBtn) {
             state.sbEditingSlot = 0
             state.sbPickerSearch = ''
+            state.sbPickerComposing = false
             renderStatusBarPopover()
             const input = $('sb-picker-search')
             if (input) input.focus()
@@ -2059,6 +2196,7 @@
           if (closePickerBtn) {
             state.sbEditingSlot = null
             state.sbPickerSearch = ''
+            state.sbPickerComposing = false
             renderStatusBarPopover()
             return
           }
@@ -2069,6 +2207,7 @@
             if (Number.isInteger(idx) && idx >= 0 && idx < 5) {
               state.sbEditingSlot = state.sbEditingSlot === idx ? null : idx
               state.sbPickerSearch = ''
+              state.sbPickerComposing = false
               state.sbFocusSlot = idx
               renderStatusBarPopover()
               if (state.sbEditingSlot === idx) {
@@ -2088,6 +2227,7 @@
             state.snapshot = res.snapshot
             state.sbEditingSlot = null
             state.sbPickerSearch = ''
+            state.sbPickerComposing = false
             render()
             showToast(`已从状态栏移除 ${prevQuote ? prevQuote.name : code}`)
             return
@@ -2108,6 +2248,7 @@
             state.snapshot = res.snapshot
             state.sbEditingSlot = null
             state.sbPickerSearch = ''
+            state.sbPickerComposing = false
             state.sbFocusSlot = Math.min(slotIdx, Math.max(0, (res.statusBarCodes || []).length - 1))
             render()
             if (res.ok) {
@@ -2225,6 +2366,8 @@
           state.snapshot = { ...state.snapshot, statusBarCodes: nextCodes }
           state.sbFocusSlot = targetIdx
           state.sbEditingSlot = null
+          state.sbPickerSearch = ''
+          state.sbPickerComposing = false
           renderStatusBarPopover()
 
           try {
@@ -2335,6 +2478,7 @@
             state.snapshot = res.snapshot
             if (res.ok && res.id) {
               state.expandedThemes.add(res.id)
+              if (input) input.value = ''
               showToast(`已创建题材「${name}」`)
             } else {
               showToast(res.error || '创建失败')
