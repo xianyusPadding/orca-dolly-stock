@@ -3,14 +3,22 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { LeekFundConfig } from './types'
 
-export const DEFAULT_LEEKFUND_SETTINGS_PATH = join(
-  homedir(),
-  'Library',
-  'Application Support',
-  'Code',
-  'User',
-  'settings.json'
-)
+export function getDefaultLeekFundSettingsPath(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir()
+): string {
+  if (platform === 'darwin') {
+    return join(home, 'Library', 'Application Support', 'Code', 'User', 'settings.json')
+  }
+  if (platform === 'win32') {
+    const appData = env.APPDATA && env.APPDATA.trim() ? env.APPDATA.trim() : join(home, 'AppData', 'Roaming')
+    return join(appData, 'Code', 'User', 'settings.json')
+  }
+  return join(home, '.config', 'Code', 'User', 'settings.json')
+}
+
+export const DEFAULT_LEEKFUND_SETTINGS_PATH = getDefaultLeekFundSettingsPath()
 
 const WHITELISTED_KEYS = [
   'leek-fund.stocks',

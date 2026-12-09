@@ -1609,7 +1609,8 @@
         function renderAllTab() {
           const list = getFilteredQuotes()
           if (list.length === 0) {
-            elContent.innerHTML = '<div class="empty-state">暂无匹配股票，点击「+自选」或「导Leek」添加</div>'
+            elContent.innerHTML =
+              '<div class="empty-state">暂无匹配股票，点击「+自选」手动添加，或点「导 Leek」从 VS Code 导入</div>'
             return
           }
           elContent.innerHTML = list.map(renderStockRowHtml).join('')
@@ -2289,7 +2290,7 @@
             showToast(
               res.ok
                 ? `已导入 ${res.importedCount} 只自选（状态栏 ${res.statusBarCount} 只）`
-                : `导入失败：${res.error || '未找到配置'}`
+                : res.error || '未检测到 VS Code LeekFund 配置，可直接使用预设自选或点击「+自选」手动添加'
             )
           } finally {
             elBtnImport.disabled = false

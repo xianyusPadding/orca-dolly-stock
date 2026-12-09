@@ -4,6 +4,24 @@
   "name": "多莉看盘",
   "version": "0.1.0",
   "description": "Orca 原生 A 股/ETF 实时盯盘插件，支持摸鱼配色、状态栏盯盘、题材分组、盘中异动静默记录与分时图。",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "多莉看盘 — Orca 原生 A 股与 ETF 实时盯盘插件封面"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-panel.png",
+      "alt": "多莉看盘侧边栏实时看盘、题材分组强弱统计与原生分时图展示",
+      "caption": "侧边栏实时看盘：开箱内置核心指数与热门行业 ETF，支持题材分组统计与原生分时图抽屉"
+    },
+    {
+      "path": "assets/screenshot-statusbar.png",
+      "alt": "多莉看盘底部状态栏实时盯盘与快捷操作悬浮窗展示",
+      "caption": "底部状态栏与快捷悬浮窗：支持一键开关状态栏、拖拽排序、单槽位秒换与摸鱼配色切换"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.248"
   },

@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, describe, mockHost, mountWorker, test } from 'orca/testing'
 import { AlertEngine } from './alerts'
-import { loadLeekFundConfig, normalizeStockCode, parseLeekFundSettingsText } from './leekfund'
+import {
+  getDefaultLeekFundSettingsPath,
+  loadLeekFundConfig,
+  normalizeStockCode,
+  parseLeekFundSettingsText
+} from './leekfund'
 import {
   fetchIntraday,
   fetchQuotes,
@@ -122,6 +127,21 @@ describe('LeekFund 安全导入', () => {
     assert.equal(normalizeStockCode('003021'), 'sz003021')
     assert.equal(normalizeStockCode('830799'), 'bj830799')
     assert.equal(normalizeStockCode('abc'), null)
+  })
+
+  test('getDefaultLeekFundSettingsPath 支持 darwin / win32 / linux 跨平台路径', () => {
+    assert.equal(
+      getDefaultLeekFundSettingsPath('darwin', {}, '/Users/demo'),
+      '/Users/demo/Library/Application Support/Code/User/settings.json'
+    )
+    assert.equal(
+      getDefaultLeekFundSettingsPath('win32', { APPDATA: 'C:/Users/demo/AppData/Roaming' }, 'C:/Users/demo'),
+      'C:/Users/demo/AppData/Roaming/Code/User/settings.json'
+    )
+    assert.equal(
+      getDefaultLeekFundSettingsPath('linux', {}, '/home/demo'),
+      '/home/demo/.config/Code/User/settings.json'
+    )
   })
 })
 
@@ -890,6 +910,167 @@ describe('Worker RPC、命令与状态栏集成测试', () => {
       } catch {
         // ignore
       }
+    }
+  })
+
+  test('无存储 + 无 LeekFund 文件时自动初始化默认指数/ETF 自选池、状态栏前3只核心指数并完成行情与题材统计', async () => {
+    const missingPath = join(tmpdir(), `dolly-nonexistent-${Date.now()}.json`)
+    const starterTencent = [
+      'v_sh000001="1~上证指数~000001~3412.56~3390.10~3395.00~310000000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261209143000~22.46~0.66~3420.00~3388.00~0~310000000~45000000~1.20~14.20~~3420.00~3388.00~0.94~500000~500000";',
+      'v_sz399001="51~深证成指~399001~10820.30~10710.00~10730.00~420000000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261209143000~110.30~1.03~10860.00~10700.00~0~420000000~56000000~1.80~25.10~~10860.00~10700.00~1.49~350000~350000";',
+      'v_sz399006="51~创业板指~399006~2268.40~2230.00~2235.00~180000000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261209143000~38.40~1.72~2280.00~2225.00~0~180000000~24000000~2.30~34.50~~2280.00~2225.00~2.47~120000~120000";',
+      'v_sh000688="1~科创50~000688~1042.18~1018.50~1020.00~95000000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261209143000~23.68~2.32~1048.00~1015.00~0~95000000~12000000~2.60~56.20~~1048.00~1015.00~3.24~80000~80000";',
+      'v_sh510300="1~沪深300ETF~510300~4.125~4.090~4.095~6500000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261209143000~0.035~0.86~4.140~4.085~0~6500000~268000~1.10~~~4.140~4.085~1.34~3000~3000";',
+      'v_sh588000="1~科创50ETF~588000~1.082~1.058~1.060~28000000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261209143000~0.024~2.27~1.088~1.055~0~28000000~301000~3.50~~~1.088~1.055~3.12~900~900";',
+      'v_sz159915="51~创业板ETF~159915~2.215~2.178~2.180~19000000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261209143000~0.037~1.70~2.228~2.170~0~19000000~418000~2.80~~~2.228~2.170~2.66~800~800";',
+      'v_sh512480="1~半导体ETF~512480~1.148~1.105~1.110~22000000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261209143000~0.043~3.89~1.155~1.102~0~22000000~249000~4.10~~~1.155~1.102~4.80~350~350";',
+      'v_sh515880="1~通信ETF~515880~1.486~1.440~1.445~8500000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261209143000~0.046~3.19~1.495~1.438~0~8500000~125000~3.20~~~1.495~1.438~3.96~120~120";',
+      'v_sz159530="51~机器人ETF~159530~1.028~1.002~1.005~12000000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261209143000~0.026~2.59~1.035~0.998~0~12000000~122000~3.90~~~1.035~0.998~3.69~150~150";'
+    ].join('\n')
+
+    const mockFetch: FetchLike = async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => encodeUtf8Buffer(starterTencent),
+      json: async () => ({})
+    })
+
+    main.__setTestHooks({
+      fetcher: mockFetch,
+      leekFundPath: missingPath,
+      now: () => new Date('2026-12-09T06:30:00Z'),
+      disablePolling: true
+    })
+
+    const host = mockHost({ settings: { ...BASE_SETTINGS } })
+    const worker = await mountWorker(main, { host })
+    try {
+      const snap = await worker.request('stock.getSnapshot')
+      assert.deepEqual(snap.watchlist, [...main.DEFAULT_STARTER_WATCHLIST])
+      assert.deepEqual(snap.statusBarCodes, ['sh000001', 'sz399006', 'sh000688'])
+      assert.equal(snap.quotes.length, 10)
+      assert.equal(snap.source, 'tencent')
+
+      // 验证题材自动归类与统计
+      const etfStat = snap.themeStats.find((t) => t.id === 'etf-index')!
+      assert.equal(etfStat.count, 10)
+      const semiStat = snap.themeStats.find((t) => t.id === 'semiconductor')!
+      assert.deepEqual(semiStat.codes, ['sh512480'])
+      const aiStat = snap.themeStats.find((t) => t.id === 'ai-compute')!
+      assert.deepEqual(aiStat.codes, ['sh515880'])
+      const roboStat = snap.themeStats.find((t) => t.id === 'robotics')!
+      assert.deepEqual(roboStat.codes, ['sz159530'])
+
+      // 验证状态栏前 3 槽位展示核心指数，槽位 4/5 隐藏
+      const latestSb = new Map<string, Record<string, unknown>>()
+      for (const c of worker.host.callsOf('statusBar.update')) {
+        const p = ((c as { params?: Record<string, unknown> })?.params ?? c) as Record<string, unknown>
+        latestSb.set(String(p.id), p)
+      }
+      assert.equal(latestSb.get('sb-0')?.visible, true)
+      assert.ok(String(latestSb.get('sb-0')?.tooltip).includes('sh000001'))
+      assert.equal(latestSb.get('sb-1')?.visible, true)
+      assert.ok(String(latestSb.get('sb-1')?.tooltip).includes('sz399006'))
+      assert.equal(latestSb.get('sb-2')?.visible, true)
+      assert.ok(String(latestSb.get('sb-2')?.tooltip).includes('sh000688'))
+      assert.equal(latestSb.get('sb-3')?.visible, false)
+      assert.equal(latestSb.get('sb-4')?.visible, false)
+      assert.deepEqual(worker.refusals, [])
+    } finally {
+      await worker.deactivate()
+    }
+  })
+
+  test('无存储 + 有 LeekFund 文件时优先导入 LeekFund 且不混入默认池', async () => {
+    const tmpSettings = join(tmpdir(), `dolly-leek-priority-${Date.now()}.json`)
+    writeFileSync(
+      tmpSettings,
+      JSON.stringify({
+        'leek-fund.stocks': ['sh688183', 'sz300454'],
+        'leek-fund.statusBarStock': ['sz300454']
+      }),
+      'utf8'
+    )
+
+    const mockFetch: FetchLike = async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => encodeUtf8Buffer(SAMPLE_TENCENT),
+      json: async () => ({})
+    })
+
+    main.__setTestHooks({
+      fetcher: mockFetch,
+      leekFundPath: tmpSettings,
+      now: () => new Date('2026-12-09T06:30:00Z'),
+      disablePolling: true
+    })
+
+    const host = mockHost({ settings: { ...BASE_SETTINGS } })
+    const worker = await mountWorker(main, { host })
+    try {
+      const snap = await worker.request('stock.getSnapshot')
+      assert.deepEqual(snap.watchlist, ['sh688183', 'sz300454'])
+      assert.deepEqual(snap.statusBarCodes, ['sz300454'])
+      assert.equal(snap.watchlist.includes('sh510300'), false)
+      assert.deepEqual(worker.refusals, [])
+    } finally {
+      await worker.deactivate()
+      try {
+        unlinkSync(tmpSettings)
+      } catch {
+        // ignore
+      }
+    }
+  })
+
+  test('已有存储时不覆写用户已有自选，且手动导入 LeekFund 失败时保留当前自选不清空', async () => {
+    const missingPath = join(tmpdir(), `dolly-missing-manual-${Date.now()}.json`)
+    const mockFetch: FetchLike = async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => encodeUtf8Buffer(SAMPLE_TENCENT),
+      json: async () => ({})
+    })
+
+    main.__setTestHooks({
+      fetcher: mockFetch,
+      leekFundPath: missingPath,
+      now: () => new Date('2026-12-09T06:30:00Z'),
+      disablePolling: true
+    })
+
+    const host = mockHost({
+      settings: { ...BASE_SETTINGS },
+      storage: {
+        initialized: true,
+        watchlist: ['sh688183', 'sz300454'],
+        statusBarCodes: ['sh688183']
+      }
+    })
+
+    const worker = await mountWorker(main, { host })
+    try {
+      const snap = await worker.request('stock.getSnapshot')
+      assert.deepEqual(snap.watchlist, ['sh688183', 'sz300454'])
+      assert.deepEqual(snap.statusBarCodes, ['sh688183'])
+
+      // 手动点击「导 Leek」但本机无 LeekFund 配置：返回友好提示且不清空当前自选
+      const importRes = await worker.request('leekfund.import')
+      assert.equal(importRes.ok, false)
+      assert.equal(importRes.importedCount, 0)
+      assert.ok(String(importRes.error).includes('未检测到 VS Code LeekFund 配置'))
+      assert.deepEqual(importRes.snapshot.watchlist, ['sh688183', 'sz300454'])
+      assert.deepEqual(importRes.snapshot.statusBarCodes, ['sh688183'])
+
+      const cmdMsg = await worker.command('dolly-stock.importLeekFund')
+      assert.ok(String(cmdMsg).includes('未检测到 VS Code LeekFund 配置'))
+
+      const snapAfter = await worker.request('stock.getSnapshot')
+      assert.deepEqual(snapAfter.watchlist, ['sh688183', 'sz300454'])
+      assert.deepEqual(worker.refusals, [])
+    } finally {
+      await worker.deactivate()
     }
   })
 })

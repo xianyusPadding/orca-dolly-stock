@@ -191,9 +191,13 @@ const CODE_SEED_MAP: Record<string, string[]> = {
 
   // ETF/指数
   sh000001: ['etf-index'],
+  sz399001: ['etf-index'],
   sh000680: ['etf-index'],
+  sh000688: ['etf-index'],
   sz399006: ['etf-index'],
+  sh510300: ['etf-index'],
   sh588000: ['etf-index'],
+  sh512480: ['etf-index', 'semiconductor'],
   sh588170: ['etf-index', 'semiconductor'],
   sh513310: ['etf-index', 'semiconductor'],
   sz159915: ['etf-index'],

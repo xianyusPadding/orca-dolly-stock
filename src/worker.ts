@@ -26,7 +26,25 @@ const STORAGE_KEYS = {
   initialized: 'initialized'
 } as const
 
-const FALLBACK_CODES = ['sz003021', 'sz300604', 'sh588170', 'sz300454', 'sz399006']
+export const DEFAULT_STARTER_WATCHLIST = [
+  'sh000001', // 上证指数
+  'sz399001', // 深证成指
+  'sz399006', // 创业板指
+  'sh000688', // 科创50
+  'sh510300', // 沪深300ETF
+  'sh588000', // 科创50ETF
+  'sz159915', // 创业板ETF
+  'sh512480', // 半导体ETF
+  'sh515880', // 通信ETF
+  'sz159530' // 机器人ETF
+] as const
+
+export const DEFAULT_STARTER_STATUS_BAR_CODES = [
+  'sh000001', // 上证指数
+  'sz399006', // 创业板指
+  'sh000688' // 科创50
+] as const
+
 const MAX_ALERT_LOGS = 200
 const STATUS_BAR_SLOTS = ['sb-0', 'sb-1', 'sb-2', 'sb-3', 'sb-4'] as const
 
@@ -556,12 +574,22 @@ export default function activate(orca: OrcaWorkerApi): void {
   }> {
     const path = customPath ?? testHooks.leekFundPath ?? DEFAULT_LEEKFUND_SETTINGS_PATH
     const cfg = loadLeekFundConfig(path)
-    if (!cfg.sourceFound || cfg.stocks.length === 0) {
+    if (!cfg.sourceFound) {
       return {
         ok: false,
         importedCount: 0,
         statusBarCount: 0,
-        error: cfg.error ?? 'LeekFund 配置中未找到有效自选股'
+        error: '未检测到 VS Code LeekFund 配置，可直接使用预设自选或点击「+自选」手动添加'
+      }
+    }
+    if (cfg.stocks.length === 0) {
+      return {
+        ok: false,
+        importedCount: 0,
+        statusBarCount: 0,
+        error: cfg.error
+          ? `LeekFund 配置解析失败（${cfg.error}），当前自选已保留`
+          : 'LeekFund 配置中未找到有效自选股，可直接使用预设自选或点击「+自选」手动添加'
       }
     }
 
@@ -642,15 +670,15 @@ export default function activate(orca: OrcaWorkerApi): void {
         ? (storedStatusBar as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 5)
         : watchlist.slice(0, 5)
     } else if (!storedInitialized) {
-      // 首次空存储：自动尝试安全导入 LeekFund
+      // 首次空存储：自动尝试安全导入 LeekFund，若无配置或为空则兜底初始化通用新手自选池
       const imported = loadLeekFundConfig(testHooks.leekFundPath ?? DEFAULT_LEEKFUND_SETTINGS_PATH)
       if (imported.sourceFound && imported.stocks.length > 0) {
         watchlist = imported.stocks
         statusBarCodes =
           imported.statusBarStock.length > 0 ? imported.statusBarStock.slice(0, 5) : watchlist.slice(0, 5)
       } else {
-        watchlist = [...FALLBACK_CODES]
-        statusBarCodes = [...FALLBACK_CODES]
+        watchlist = [...DEFAULT_STARTER_WATCHLIST]
+        statusBarCodes = [...DEFAULT_STARTER_STATUS_BAR_CODES]
       }
       stockThemes = buildSeedThemeAssignments(watchlist, quotesMap, stockThemes)
       await Promise.all([
