@@ -5,7 +5,8 @@ import type {
   IntradaySeries,
   QuoteSource,
   StockAlertRule,
-  StockQuote
+  StockQuote,
+  ThemeGroupStats
 } from './types'
 
 declare module 'orca' {
@@ -79,6 +80,8 @@ declare module 'orca' {
   interface PluginPanelEvents {
     'quotes.updated': {
       quotes: StockQuote[]
+      themeStats: ThemeGroupStats[]
+      stockThemes?: Record<string, string[]>
       lastUpdatedAt: number
       isTradingHours: boolean
       source: QuoteSource

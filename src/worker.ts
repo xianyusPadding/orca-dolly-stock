@@ -519,8 +519,11 @@ export default function activate(orca: OrcaWorkerApi): void {
           orca.panels.post('alerts.triggered', { alerts: triggered })
         }
 
+        const latestQuotes = orderedQuotes()
         orca.panels.post('quotes.updated', {
-          quotes: orderedQuotes(),
+          quotes: latestQuotes,
+          themeStats: computeThemeStats(themes, stockThemes, watchlist, latestQuotes),
+          ...(changedSeed ? { stockThemes: { ...stockThemes } } : {}),
           lastUpdatedAt,
           isTradingHours: trading,
           source: lastSource,
@@ -530,8 +533,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       } catch (err) {
         lastError = err instanceof Error ? err.message : '拉取行情失败'
         orca.log(`行情刷新失败: ${lastError}`)
+        const latestQuotes = orderedQuotes()
         orca.panels.post('quotes.updated', {
-          quotes: orderedQuotes(),
+          quotes: latestQuotes,
+          themeStats: computeThemeStats(themes, stockThemes, watchlist, latestQuotes),
           lastUpdatedAt: lastUpdatedAt ?? now.getTime(),
           isTradingHours: trading,
           source: lastSource,

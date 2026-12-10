@@ -2638,6 +2638,8 @@
             state.snapshot = {
               ...state.snapshot,
               quotes: payload.quotes,
+              themeStats: Array.isArray(payload.themeStats) ? payload.themeStats : state.snapshot.themeStats,
+              stockThemes: payload.stockThemes ?? state.snapshot.stockThemes,
               lastUpdatedAt: payload.lastUpdatedAt,
               isTradingHours: payload.isTradingHours,
               source: payload.source,

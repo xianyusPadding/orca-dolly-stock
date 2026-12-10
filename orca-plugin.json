@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "dolly-stock",
   "name": "多莉看盘",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Orca 原生 A 股/ETF 实时盯盘插件，支持摸鱼配色、状态栏盯盘、题材分组、盘中异动静默记录与分时图。",
   "author": {
     "name": "xianyusPadding",
