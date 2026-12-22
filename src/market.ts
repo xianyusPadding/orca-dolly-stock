@@ -1,4 +1,12 @@
-import type { IntradayPoint, IntradaySeries, QuoteSource, StockQuote } from './types'
+import type {
+  IntradayPoint,
+  IntradaySeries,
+  QuoteSource,
+  SearchSource,
+  StockMarket,
+  StockSearchCandidate,
+  StockQuote
+} from './types'
 
 export type FetchLike = (
   url: string,
@@ -11,7 +19,9 @@ export type FetchLike = (
 }>
 
 const TENCENT_BATCH_SIZE = 60
+const DEFAULT_SEARCH_TIMEOUT_MS = 4000
 const gbkDecoder = new TextDecoder('gbk')
+const utf8Decoder = new TextDecoder('utf-8')
 
 function toNum(val: string | undefined, fallback = 0): number {
   if (!val) return fallback
@@ -389,5 +399,294 @@ export async function fetchIntraday(
     prevClose: 0,
     source: 'none',
     points: []
+  }
+}
+
+function decodeUnicodeEscapes(raw: string): string {
+  return raw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+}
+
+function resolveTencentTypeLabel(typeTag: string, name: string): string | null {
+  const tag = typeTag.trim().toUpperCase()
+  if (tag.startsWith('KJ')) return null
+  if (tag.includes('ETF') || /ETF/i.test(name)) return 'ETF'
+  if (tag === 'LOF' || /LOF/i.test(name)) return 'LOF'
+  if (tag === 'ZS') return '指数'
+  if (tag.startsWith('ZQ')) return '债券'
+  if (tag === 'FJ' || tag === 'JJ') return '基金'
+  if (!tag || tag.startsWith('GP')) return 'A股'
+  return 'A股'
+}
+
+/**
+ * 解析腾讯 Smartbox 搜索建议响应
+ * 示例：v_hint="sh~600519~\u8d35\u5dde\u8305\u53f0~gzmt~GP-A^sh~588170~..."
+ */
+export function parseTencentSearch(text: string): StockSearchCandidate[] {
+  const match = text.match(/v_hint="([^"]*)"/)
+  if (!match) return []
+  const payload = match[1].trim()
+  if (!payload || payload === 'N') return []
+
+  const decoded = decodeUnicodeEscapes(payload)
+  const items: StockSearchCandidate[] = []
+  const seen = new Set<string>()
+
+  for (const row of decoded.split('^')) {
+    const parts = row.split('~')
+    if (parts.length < 3) continue
+    const rawMarket = (parts[0] ?? '').trim().toLowerCase()
+    if (rawMarket !== 'sh' && rawMarket !== 'sz' && rawMarket !== 'bj') continue
+
+    const numCode = (parts[1] ?? '').trim()
+    if (!/^\d{6}$/.test(numCode)) continue
+
+    const name = (parts[2] ?? '').trim()
+    if (!name) continue
+
+    const typeLabel = resolveTencentTypeLabel(parts[4] ?? '', name)
+    if (!typeLabel) continue
+
+    const market: StockMarket = rawMarket
+    const code = `${market}${numCode}`
+    if (seen.has(code)) continue
+    seen.add(code)
+
+    const pinyin = (parts[3] ?? '').trim().toLowerCase()
+    items.push({
+      code,
+      name,
+      market,
+      typeLabel,
+      ...(pinyin ? { pinyin } : {})
+    })
+  }
+
+  return items
+}
+
+interface EastmoneySuggestRow {
+  Code?: unknown
+  Name?: unknown
+  PinYin?: unknown
+  Classify?: unknown
+  MarketType?: unknown
+  SecurityTypeName?: unknown
+  MktNum?: unknown
+}
+
+/**
+ * 解析东方财富搜索建议 JSON 响应
+ */
+export function parseEastmoneySearch(payload: unknown): StockSearchCandidate[] {
+  if (!payload || typeof payload !== 'object') return []
+  const root = payload as {
+    QuotationCodeTable?: {
+      Data?: unknown
+    }
+  }
+  const rows = root.QuotationCodeTable?.Data
+  if (!Array.isArray(rows)) return []
+
+  const items: StockSearchCandidate[] = []
+  const seen = new Set<string>()
+
+  for (const rawRow of rows) {
+    if (!rawRow || typeof rawRow !== 'object') continue
+    const row = rawRow as EastmoneySuggestRow
+    const numCode = typeof row.Code === 'string' ? row.Code.trim() : ''
+    if (!/^\d{6}$/.test(numCode)) continue
+
+    const name = typeof row.Name === 'string' ? row.Name.trim() : ''
+    if (!name) continue
+
+    const classify = typeof row.Classify === 'string' ? row.Classify.trim() : ''
+    const marketType = typeof row.MarketType === 'string' ? row.MarketType.trim() : ''
+    const secTypeName = typeof row.SecurityTypeName === 'string' ? row.SecurityTypeName.trim() : ''
+    const mktNum = typeof row.MktNum === 'string' ? row.MktNum.trim() : ''
+
+    // 排除场外基金、港股与中证指数（qt.gtimg.cn 不支持的非交易所标的）
+    if (
+      classify === 'OTCFUND' ||
+      classify === 'HK' ||
+      marketType === '6' ||
+      marketType === '5' ||
+      marketType === '-1' ||
+      mktNum === '150' ||
+      mktNum === '116' ||
+      mktNum === '2'
+    ) {
+      continue
+    }
+
+    let market: StockMarket | null = null
+    if (secTypeName === '京A' || classify === 'NEEQ' || marketType === '_TB') {
+      market = 'bj'
+    } else if (mktNum === '1' || marketType === '1' || secTypeName === '沪A' || secTypeName === '沪B') {
+      market = 'sh'
+    } else if (mktNum === '0' || marketType === '2' || secTypeName === '深A' || secTypeName === '深B') {
+      market = 'sz'
+    }
+    if (!market) continue
+
+    let typeLabel: string | null = null
+    if (classify === 'Index' || secTypeName === '指数') {
+      typeLabel = '指数'
+    } else if (classify === 'Fund' || secTypeName === '基金') {
+      if (/ETF/i.test(name)) typeLabel = 'ETF'
+      else if (/LOF/i.test(name)) typeLabel = 'LOF'
+      else typeLabel = '基金'
+    } else if (classify === 'Bond' || secTypeName.includes('债')) {
+      typeLabel = '债券'
+    } else if (
+      classify === 'AStock' ||
+      classify === 'NEEQ' ||
+      secTypeName === '沪A' ||
+      secTypeName === '深A' ||
+      secTypeName === '京A' ||
+      secTypeName === '沪B' ||
+      secTypeName === '深B'
+    ) {
+      typeLabel = 'A股'
+    }
+    if (!typeLabel) continue
+
+    const code = `${market}${numCode}`
+    if (seen.has(code)) continue
+    seen.add(code)
+
+    const pinyin = typeof row.PinYin === 'string' ? row.PinYin.trim().toLowerCase() : ''
+    items.push({
+      code,
+      name,
+      market,
+      typeLabel,
+      ...(pinyin ? { pinyin } : {})
+    })
+  }
+
+  return items
+}
+
+async function fetchWithTimeout(
+  fetcher: FetchLike,
+  url: string,
+  timeoutMs: number,
+  signal?: AbortSignal
+): ReturnType<FetchLike> {
+  const controller = new AbortController()
+  const onParentAbort = () => controller.abort()
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort()
+    } else {
+      signal.addEventListener('abort', onParentAbort, { once: true })
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetcher(url, { signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+    if (signal) {
+      signal.removeEventListener('abort', onParentAbort)
+    }
+  }
+}
+
+export async function searchStocks(
+  rawQuery: string,
+  limit = 10,
+  fetcher: FetchLike = fetch as unknown as FetchLike,
+  signal?: AbortSignal,
+  timeoutMs = DEFAULT_SEARCH_TIMEOUT_MS
+): Promise<{
+  query: string
+  source: SearchSource
+  items: StockSearchCandidate[]
+  error?: string
+}> {
+  const trimmed = rawQuery.trim()
+  const safeLimit = Math.max(1, Math.min(30, Number.isFinite(limit) ? Math.round(limit) : 10))
+  if (!trimmed) {
+    return { query: '', source: 'none', items: [] }
+  }
+
+  const prefixMatch = trimmed.match(/^(sh|sz|bj)(\d{1,6})$/i)
+  const preferredMarket = prefixMatch ? (prefixMatch[1].toLowerCase() as StockMarket) : null
+  const apiQuery = prefixMatch ? prefixMatch[2] : trimmed
+
+  let lastError: string | undefined
+  let anySucceeded = false
+
+  // 主接口：腾讯 Smartbox 搜索建议
+  try {
+    const url = `https://smartbox.gtimg.cn/s3/?v=2&t=all&c=1&q=${encodeURIComponent(apiQuery)}`
+    const res = await fetchWithTimeout(fetcher, url, timeoutMs, signal)
+    if (!res.ok) {
+      throw new Error(`Tencent search HTTP ${res.status}`)
+    }
+    anySucceeded = true
+    const buf = await res.arrayBuffer()
+    const text = utf8Decoder.decode(buf)
+    let items = parseTencentSearch(text)
+    if (preferredMarket) {
+      items = items.filter((item) => item.market === preferredMarket)
+    }
+    if (items.length > 0) {
+      return {
+        query: trimmed,
+        source: 'tencent',
+        items: items.slice(0, safeLimit)
+      }
+    }
+  } catch (err) {
+    if (signal?.aborted) {
+      return { query: trimmed, source: 'none', items: [] }
+    }
+    lastError = err instanceof Error ? err.message : '腾讯搜索接口请求失败'
+  }
+
+  // 兜底接口：东方财富搜索建议（补充北交所标的及主接口故障降级）
+  try {
+    const count = Math.max(safeLimit * 2, 15)
+    const url = `https://searchapi.eastmoney.com/api/suggest/get?input=${encodeURIComponent(apiQuery)}&type=14&count=${count}`
+    const res = await fetchWithTimeout(fetcher, url, timeoutMs, signal)
+    if (!res.ok) {
+      throw new Error(`Eastmoney search HTTP ${res.status}`)
+    }
+    anySucceeded = true
+    const json = await res.json()
+    let items = parseEastmoneySearch(json)
+    if (preferredMarket) {
+      items = items.filter((item) => item.market === preferredMarket)
+    }
+    if (items.length > 0) {
+      return {
+        query: trimmed,
+        source: 'eastmoney',
+        items: items.slice(0, safeLimit)
+      }
+    }
+  } catch (err) {
+    if (signal?.aborted) {
+      return { query: trimmed, source: 'none', items: [] }
+    }
+    lastError = err instanceof Error ? err.message : '东方财富搜索接口请求失败'
+  }
+
+  if (anySucceeded) {
+    return {
+      query: trimmed,
+      source: 'tencent',
+      items: []
+    }
+  }
+
+  return {
+    query: trimmed,
+    source: 'none',
+    items: [],
+    error: lastError ?? '搜索服务暂不可用'
   }
 }

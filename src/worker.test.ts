@@ -16,9 +16,12 @@ import {
   fetchQuotes,
   isTradingTime,
   parseEastmoneyIntraday,
+  parseEastmoneySearch,
   parseSinaQuotes,
   parseTencentIntraday,
   parseTencentQuotes,
+  parseTencentSearch,
+  searchStocks,
   type FetchLike
 } from './market'
 import { BUILTIN_THEMES, buildSeedThemeAssignments, computeThemeStats } from './themes'
@@ -72,6 +75,7 @@ const SAMPLE_EASTMONEY_INTRADAY = {
 
 const BASE_SETTINGS: PluginSettings = {
   showStatusBar: true,
+  showAlerts: true,
   refreshIntervalMs: 3000,
   colorMode: 'stealth',
   stealthColor: '#464646',
@@ -128,6 +132,8 @@ describe('LeekFund 安全导入', () => {
     assert.equal(normalizeStockCode('300454'), 'sz300454')
     assert.equal(normalizeStockCode('003021'), 'sz003021')
     assert.equal(normalizeStockCode('830799'), 'bj830799')
+    assert.equal(normalizeStockCode('920185'), 'bj920185')
+    assert.equal(normalizeStockCode('900901'), 'sh900901')
     assert.equal(normalizeStockCode('abc'), null)
   })
 
@@ -232,6 +238,96 @@ describe('行情与分时解析', () => {
     assert.equal(isTradingTime(new Date('2026-12-04T06:30:00Z')), true)
     // 2026-12-05 周六 10:00 CST = 02:00 UTC -> 周末休市
     assert.equal(isTradingTime(new Date('2026-12-05T02:00:00Z')), false)
+  })
+
+  test('解析腾讯与东财股票搜索建议，过滤不支持市场并支持降级兜底', async () => {
+    const tencentSample =
+      'v_hint="sh~600519~\\u8d35\\u5dde\\u8305\\u53f0~gzmt~GP-A^hk~03750~\\u5b81\\u5fb7\\u65f6\\u4ee3~ndsd~GP^sz~300750~\\u5b81\\u5fb7\\u65f6\\u4ee3~ndsd~GP-A^sh~588170~\\u79d1\\u521b\\u534a\\u5bfc\\u4f53ETF\\u534e\\u590f~kcbdtetfhx~ETF^sh~000001~\\u4e0a\\u8bc1\\u6307\\u6570~szzs~ZS^sz~161725~\\u767d\\u9152\\u57fa\\u91d1LOF~bjjjlof~LOF^jj~000688~\\u666f\\u987a\\u957f\\u57ce~jscc~KJ^sh~600519~\\u8d35\\u5dde\\u8305\\u53f0~gzmt~GP-A"'
+    const tItems = parseTencentSearch(tencentSample)
+    assert.deepEqual(
+      tItems.map((x) => ({ code: x.code, name: x.name, market: x.market, typeLabel: x.typeLabel })),
+      [
+        { code: 'sh600519', name: '贵州茅台', market: 'sh', typeLabel: 'A股' },
+        { code: 'sz300750', name: '宁德时代', market: 'sz', typeLabel: 'A股' },
+        { code: 'sh588170', name: '科创半导体ETF华夏', market: 'sh', typeLabel: 'ETF' },
+        { code: 'sh000001', name: '上证指数', market: 'sh', typeLabel: '指数' },
+        { code: 'sz161725', name: '白酒基金LOF', market: 'sz', typeLabel: 'LOF' }
+      ]
+    )
+    assert.deepEqual(parseTencentSearch('v_hint="N"'), [])
+
+    const eastmoneySample = {
+      QuotationCodeTable: {
+        Data: [
+          { Code: '920185', Name: '贝特瑞', PinYin: 'BTR', Classify: 'NEEQ', MarketType: '_TB', SecurityTypeName: '京A', MktNum: '0' },
+          { Code: '950125', Name: '科创半导体材料设备', PinYin: 'KCBDT', Classify: '24', MarketType: '-1', SecurityTypeName: '指数', MktNum: '2' },
+          { Code: '03750', Name: '宁德时代', PinYin: 'NDSD', Classify: 'HK', MarketType: '5', SecurityTypeName: '港股', MktNum: '116' },
+          { Code: '159915', Name: '创业板ETF易方达', PinYin: 'CYBETFYFD', Classify: 'Fund', MarketType: '2', SecurityTypeName: '基金', MktNum: '0' },
+          { Code: '159915', Name: '创业板ETF易方达', PinYin: 'CYBETFYFD', Classify: 'OTCFUND', MarketType: '6', SecurityTypeName: '基金', MktNum: '150' },
+          { Code: '000001', Name: '上证指数', PinYin: 'SZZS', Classify: 'Index', MarketType: '1', SecurityTypeName: '指数', MktNum: '1' }
+        ]
+      }
+    }
+    const eItems = parseEastmoneySearch(eastmoneySample)
+    assert.deepEqual(
+      eItems.map((x) => ({ code: x.code, name: x.name, market: x.market, typeLabel: x.typeLabel })),
+      [
+        { code: 'bj920185', name: '贝特瑞', market: 'bj', typeLabel: 'A股' },
+        { code: 'sz159915', name: '创业板ETF易方达', market: 'sz', typeLabel: 'ETF' },
+        { code: 'sh000001', name: '上证指数', market: 'sh', typeLabel: '指数' }
+      ]
+    )
+
+    // 1. 显式带前缀（如 sh000688）时剥离前缀查询并精确按市场过滤
+    let seenUrl = ''
+    const prefixFetch: FetchLike = async (url) => {
+      seenUrl = url
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () =>
+          encodeUtf8Buffer('v_hint="sh~000688~\\u79d1\\u521b50~kc50~ZS^sz~000688~\\u56fd\\u57ce\\u77ff\\u4e1a~gcky~GP-A"'),
+        json: async () => ({})
+      }
+    }
+    const prefixRes = await searchStocks('sh000688', 10, prefixFetch)
+    assert.ok(seenUrl.includes('q=000688'))
+    assert.equal(prefixRes.source, 'tencent')
+    assert.deepEqual(
+      prefixRes.items.map((i) => i.code),
+      ['sh000688']
+    )
+
+    // 2. 腾讯返回 N（如北交所标的）或报错时自动降级到东方财富
+    const bjFallbackFetch: FetchLike = async (url) => {
+      if (url.includes('smartbox.gtimg.cn')) {
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => encodeUtf8Buffer('v_hint="N"'),
+          json: async () => ({})
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new ArrayBuffer(0),
+        json: async () => eastmoneySample
+      }
+    }
+    const bjRes = await searchStocks('贝特瑞', 10, bjFallbackFetch)
+    assert.equal(bjRes.source, 'eastmoney')
+    assert.equal(bjRes.items[0].code, 'bj920185')
+    assert.equal(bjRes.items[0].market, 'bj')
+
+    // 3. 主备接口全部失败时优雅返回空列表与错误信息
+    const failFetch: FetchLike = async () => {
+      throw new Error('offline')
+    }
+    const failRes = await searchStocks('茅台', 10, failFetch)
+    assert.equal(failRes.source, 'none')
+    assert.deepEqual(failRes.items, [])
+    assert.ok(failRes.error)
   })
 })
 
@@ -1204,6 +1300,257 @@ describe('Worker RPC、命令与状态栏集成测试', () => {
       await worker.deactivate()
     }
   })
+
+  test('stock.search 模糊检索、inWatchlist 标注与 stock.add 按名称直接添加', async () => {
+    const missingPath = join(tmpdir(), `dolly-search-rpc-${Date.now()}.json`)
+    const mockFetch: FetchLike = async (url) => {
+      if (url.includes('smartbox.gtimg.cn')) {
+        const q = decodeURIComponent(url.split('q=')[1] ?? '')
+        if (q.includes('茅台') || q.includes('600519') || q.includes('gzmt')) {
+          return {
+            ok: true,
+            status: 200,
+            arrayBuffer: async () =>
+              encodeUtf8Buffer('v_hint="sh~600519~\\u8d35\\u5dde\\u8305\\u53f0~gzmt~GP-A^sh~512690~\\u9152ETF~jetf~ETF"'),
+            json: async () => ({})
+          }
+        }
+        if (q.includes('半导体') || q.includes('588170')) {
+          return {
+            ok: true,
+            status: 200,
+            arrayBuffer: async () =>
+              encodeUtf8Buffer('v_hint="sh~588170~\\u79d1\\u521b\\u534a\\u5bfc\\u4f53ETF\\u534e\\u590f~kcbdtetfhx~ETF^sh~688183~\\u751f\\u76ca\\u7535\\u5b50~sydz~GP-A"'),
+            json: async () => ({})
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => encodeUtf8Buffer('v_hint="N"'),
+          json: async () => ({})
+        }
+      }
+      if (url.includes('searchapi.eastmoney.com')) {
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => new ArrayBuffer(0),
+          json: async () => ({ QuotationCodeTable: { Data: [] } })
+        }
+      }
+      const quotesPayload = [
+        SAMPLE_TENCENT,
+        'v_sh600519="1~贵州茅台~600519~1520.00~1500.00~1505.00~35000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261215140000~20.00~1.33~1528.00~1498.00~0~35000~532000~0.28~22.50~~1528.00~1498.00~2.00~19000.00~19000.00";'
+      ].join('\n')
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => encodeUtf8Buffer(quotesPayload),
+        json: async () => ({})
+      }
+    }
+
+    main.__setTestHooks({
+      fetcher: mockFetch,
+      leekFundPath: missingPath,
+      now: () => new Date('2026-12-15T06:00:00Z'),
+      disablePolling: true
+    })
+
+    const host = mockHost({
+      settings: { ...BASE_SETTINGS },
+      storage: {
+        initialized: true,
+        watchlist: ['sh688183', 'sz300454'],
+        statusBarCodes: ['sh688183']
+      }
+    })
+
+    const worker = await mountWorker(main, { host })
+    try {
+      // 1. 空查询返回空
+      const emptyRes = await worker.request('stock.search', { query: '   ' })
+      assert.equal(emptyRes.items.length, 0)
+
+      // 2. 模糊检索：已在自选标出 inWatchlist: true，未在自选标出 false
+      const semiRes = await worker.request('stock.search', { query: '半导体', limit: 5 })
+      assert.equal(semiRes.source, 'tencent')
+      assert.equal(semiRes.items.length, 2)
+      const etfItem = semiRes.items.find((i) => i.code === 'sh588170')!
+      const syItem = semiRes.items.find((i) => i.code === 'sh688183')!
+      assert.equal(etfItem.inWatchlist, false)
+      assert.equal(etfItem.typeLabel, 'ETF')
+      assert.equal(syItem.inWatchlist, true)
+
+      // 3. stock.add 直接传入中文名称「茅台」时，自动搜索并添加 sh600519
+      const addByNameRes = await worker.request('stock.add', { code: '茅台' })
+      assert.equal(addByNameRes.ok, true)
+      assert.equal(addByNameRes.code, 'sh600519')
+      assert.equal(addByNameRes.matchedName, '贵州茅台')
+      assert.equal(addByNameRes.snapshot.watchlist[0], 'sh600519')
+
+      // 4. 添加后再次搜索「茅台」，inWatchlist 更新为 true
+      const maotaiSearch = await worker.request('stock.search', { query: '茅台' })
+      assert.equal(maotaiSearch.items[0].code, 'sh600519')
+      assert.equal(maotaiSearch.items[0].inWatchlist, true)
+
+      // 5. 不存在名称返回友好错误
+      const notFoundRes = await worker.request('stock.add', { code: '完全不存在的股票XYZ' })
+      assert.equal(notFoundRes.ok, false)
+      assert.ok(notFoundRes.error)
+
+      assert.deepEqual(worker.refusals, [])
+    } finally {
+      await worker.deactivate()
+    }
+  })
+
+  test('showAlerts 默认开启、settings.setShowAlerts 持久化同步、关闭时跳过异动评估并保留历史规则/记录，重新开启后恢复', async () => {
+    const missingPath = join(tmpdir(), `dolly-show-alerts-${Date.now()}.json`)
+    let currentNow = new Date('2026-12-22T02:00:00Z') // 10:00 CST 交易中
+    let frame = 0
+
+    const FRAME_0 =
+      'v_sz300454="51~ShenXinFu~300454~138.02~138.02~138.02~100000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261222100000~0.00~0.00~138.02~138.02~0~100000~138020~1.00~80.00~~138.02~138.02~0.00~580.00~580.00";'
+    const FRAME_1 =
+      'v_sz300454="51~ShenXinFu~300454~148.37~138.02~138.02~191515~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261222100100~10.35~7.50~148.37~138.02~0~191515~259883~5.12~88.50~~148.37~138.02~7.50~620.00~620.00";'
+    const FRAME_2 =
+      'v_sz300454="51~ShenXinFu~300454~124.22~138.02~138.02~260000~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~20261222104000~-13.80~-10.00~148.37~124.22~0~260000~330000~6.80~74.00~~148.37~124.22~17.50~520.00~520.00";'
+
+    const mockFetch: FetchLike = async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => encodeUtf8Buffer(frame === 0 ? FRAME_0 : frame === 1 ? FRAME_1 : FRAME_2),
+      json: async () => ({})
+    })
+
+    main.__setTestHooks({
+      fetcher: mockFetch,
+      leekFundPath: missingPath,
+      now: () => currentNow,
+      disablePolling: true
+    })
+
+    // 刻意不传 showAlerts，校验默认值为 true
+    const host = mockHost({
+      settings: {
+        showStatusBar: true,
+        refreshIntervalMs: 3000,
+        colorMode: 'stealth',
+        stealthColor: '#464646',
+        alertChangePct: 5,
+        alertSpikePct: 3,
+        alertCooldownMin: 30,
+        onlyTradingHours: true
+      },
+      storage: {
+        initialized: true,
+        watchlist: ['sz300454'],
+        statusBarCodes: ['sz300454']
+      }
+    })
+
+    const getLatestStatusItem = (w: Awaited<ReturnType<typeof mountWorker>>) => {
+      let latest: Record<string, unknown> | undefined
+      for (const c of w.host.callsOf('statusBar.update')) {
+        const p = ((c as { params?: Record<string, unknown> })?.params ?? c) as Record<string, unknown>
+        if (String(p.id) === 'sb-status') latest = p
+      }
+      return latest
+    }
+
+    const worker = await mountWorker(main, { host })
+    try {
+      // 1. 默认 showAlerts === true
+      const snap0 = await worker.request('stock.getSnapshot')
+      assert.equal(snap0.settings.showAlerts, true)
+
+      // 设置单股规则并在第 2 帧产生异动
+      await worker.request('alert.setRule', {
+        code: 'sz300454',
+        rule: { targetHigh: 145, targetLow: 130 }
+      })
+      frame = 1
+      currentNow = new Date('2026-12-22T02:01:00Z')
+      const snap1 = await worker.request('stock.refresh')
+      const initialAlertCount = snap1.alerts.length
+      assert.ok(initialAlertCount >= 1, '开启异动时应正常触发异动记录')
+      assert.ok(String(getLatestStatusItem(worker)?.text).includes(`·${initialAlertCount}`))
+
+      // 2. 通过 settings.setShowAlerts 关闭异动：持久化、广播 state.changed、隐藏状态栏异动计数
+      const offRes = await worker.request('settings.setShowAlerts', { showAlerts: false })
+      assert.equal(offRes.ok, true)
+      assert.equal(offRes.showAlerts, false)
+      assert.equal(offRes.snapshot.settings.showAlerts, false)
+      assert.equal(worker.host.data().settings.showAlerts, false)
+      assert.equal(offRes.snapshot.alerts.length, initialAlertCount, '关闭异动时应保留已有历史异动记录')
+      assert.equal(offRes.snapshot.alertRules.sz300454?.targetHigh, 145, '关闭异动时应保留已有单股预警规则')
+
+      const stateChangedAfterOff = worker.posts.filter((p) => p.event === 'state.changed')
+      assert.ok(stateChangedAfterOff.length >= 1)
+      const latestStatePayload = stateChangedAfterOff[stateChangedAfterOff.length - 1].payload as {
+        snapshot: { settings: { showAlerts: boolean } }
+      }
+      assert.equal(latestStatePayload.snapshot.settings.showAlerts, false)
+
+      const sbOff = getLatestStatusItem(worker)
+      assert.equal(sbOff?.text, '摸鱼')
+      assert.equal(String(sbOff?.tooltip).includes('今日异动'), false)
+
+      // 3. 关闭异动后行情大跌突破阈值与止损价：跳过 alertEngine.evaluate，不新增异动记录，不推送 alerts.triggered
+      const alertPostsBeforeOffRefresh = worker.posts.filter((p) => p.event === 'alerts.triggered').length
+      frame = 2
+      currentNow = new Date('2026-12-22T02:40:00Z')
+      const snapOffRefresh = await worker.request('stock.refresh')
+      assert.equal(snapOffRefresh.alerts.length, initialAlertCount, '关闭异动后刷新行情不应产生新异动记录')
+      assert.equal(
+        worker.posts.filter((p) => p.event === 'alerts.triggered').length,
+        alertPostsBeforeOffRefresh,
+        '关闭异动后不应推送 alerts.triggered'
+      )
+
+      await worker.deactivate()
+
+      // 4. 模拟重启：验证 showAlerts: false 已持久化，且历史规则与记录完好保留
+      const worker2 = await mountWorker(main, { host })
+      try {
+        const snapRestarted = await worker2.request('stock.getSnapshot')
+        assert.equal(snapRestarted.settings.showAlerts, false)
+        assert.equal(snapRestarted.alerts.length, initialAlertCount)
+        assert.equal(snapRestarted.alertRules.sz300454?.targetLow, 130)
+
+        // 5. 重新开启异动：恢复状态栏异动计数，后续行情刷新恢复触发新异动
+        const onRes = await worker2.request('settings.setShowAlerts', { showAlerts: true })
+        assert.equal(onRes.ok, true)
+        assert.equal(onRes.showAlerts, true)
+        assert.equal(onRes.snapshot.settings.showAlerts, true)
+        assert.equal(worker2.host.data().settings.showAlerts, true)
+        assert.ok(String(getLatestStatusItem(worker2)?.text).includes(`·${initialAlertCount}`))
+
+        // 首次开启后建立 baseline，再推一帧验证重新触发异动
+        currentNow = new Date('2026-12-22T02:41:00Z')
+        await worker2.request('stock.refresh')
+        currentNow = new Date('2026-12-22T02:42:00Z')
+        const snapResumed = await worker2.request('stock.refresh')
+        assert.ok(snapResumed.alerts.length > initialAlertCount, '重新开启异动后应恢复触发新异动')
+        assert.ok(
+          snapResumed.alerts.some((a) => a.kind === 'target_low'),
+          '重新开启异动后应恢复按保留的单股规则触发预警'
+        )
+        assert.ok(worker2.posts.filter((p) => p.event === 'alerts.triggered').length >= 1)
+        assert.deepEqual(worker2.refusals, [])
+      } finally {
+        await worker2.deactivate()
+      }
+    } finally {
+      try {
+        await worker.deactivate()
+      } catch {
+        // already deactivated
+      }
+    }
+  })
 })
 
 describe('面板 IME 拼音输入与局部增量更新回归', () => {
@@ -1236,6 +1583,18 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
     assert.ok(panelScript.includes("elContent.querySelector('#new-theme-input')"))
     assert.ok(panelScript.includes('lastDetailCode'))
     assert.ok(panelScript.includes('activeEl !== elRuleHigh'))
+
+    // 4. 添加自选模糊搜索与 IME 保护
+    assert.ok(panelScript.includes('addComposing'))
+    assert.ok(panelScript.includes('addDebounceTimer'))
+    assert.ok(panelScript.includes('addSearchSeq'))
+    assert.ok(panelScript.includes("window.orca.plugin.request('stock.search'"))
+
+    // 5. 异动开关与隐藏逻辑
+    assert.ok(panelHtml.includes('id="btn-alerts"'))
+    assert.ok(panelHtml.includes('id="tab-alerts"'))
+    assert.ok(panelHtml.includes('id="detail-alert-section"'))
+    assert.ok(panelScript.includes("window.orca.plugin.request('settings.setShowAlerts'"))
   })
 
   class MockClassList {
@@ -1356,7 +1715,10 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
     }
   }
 
-  async function mountPanelSandbox(initialSnapshot: Record<string, unknown>) {
+  async function mountPanelSandbox(
+    initialSnapshot: Record<string, unknown>,
+    onRequest?: (method: string, input: unknown) => Promise<unknown> | unknown
+  ) {
     const elements = new Map<string, MockElement>()
     const mockDoc = {
       documentElement: null as unknown as MockElement,
@@ -1391,6 +1753,7 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
       'sort-select',
       'btn-mode',
       'btn-statusbar',
+      'btn-alerts',
       'btn-refresh',
       'btn-import',
       'btn-toggle-add',
@@ -1406,6 +1769,7 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
       'btn-sb-mode',
       'add-bar',
       'add-code-input',
+      'add-suggest-list',
       'btn-add-confirm',
       'toast',
       'status-meta',
@@ -1413,6 +1777,7 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
       'count-themes',
       'count-alerts',
       'detail-drawer',
+      'detail-alert-section',
       'intraday-canvas',
       'chart-tooltip',
       'detail-name',
@@ -1432,9 +1797,10 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
 
     const tabAllBtn = createElement()
     tabAllBtn.setAttribute('data-tab', 'all')
+    tabAllBtn.classList.add('active')
     const tabThemesBtn = createElement()
     tabThemesBtn.setAttribute('data-tab', 'themes')
-    const tabAlertsBtn = createElement()
+    const tabAlertsBtn = getOrCreate('tab-alerts')
     tabAlertsBtn.setAttribute('data-tab', 'alerts')
 
     let mountedPicker: MockElement | null = null
@@ -1525,9 +1891,14 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
           on: (event: string, fn: (payload: unknown) => void) => {
             pluginEventHandlers.set(event, fn)
           },
-          request: async (method: string) => {
+          request: async (method: string, input?: unknown) => {
+            if (onRequest) {
+              const custom = await onRequest(method, input)
+              if (custom !== undefined) return custom
+            }
             if (method === 'stock.getSnapshot') return structuredClone(initialSnapshot)
             if (method === 'stock.intraday') return { code: 'sz300454', prevClose: 138.02, points: [], source: 'tencent' }
+            if (method === 'stock.search') return { query: '', source: 'none', items: [] }
             return { ok: true, snapshot: structuredClone(initialSnapshot) }
           }
         }
@@ -1555,7 +1926,9 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
     return {
       mockDoc,
       getOrCreate,
+      tabAllBtn,
       tabThemesBtn,
+      tabAlertsBtn,
       elContent,
       elSbCurrentList,
       pluginEventHandlers,
@@ -1931,5 +2304,369 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
       updatedHtml.indexOf('data-theme-id="ai-compute"') < updatedHtml.indexOf('data-theme-id="software-fintech"'),
       '题材卡片顺序应随最新强弱排序刷新'
     )
+  })
+
+  test('沙箱 DOM 回归：+自选输入框支持 IME 防打断、3秒刷新不关闭候选、防抖模糊搜索、键盘导航与代码直输回车', async () => {
+    const initialSnapshot = {
+      watchlist: ['sh688183'],
+      statusBarCodes: ['sh688183'],
+      quotes: [
+        {
+          code: 'sh688183',
+          name: '生益电子',
+          price: 82.8,
+          prevClose: 89.03,
+          open: 91,
+          high: 91,
+          low: 82.28,
+          change: -6.23,
+          changePct: -7.0,
+          volume: 165113,
+          amount: 142690,
+          turnover: 1.97,
+          pe: 31.38,
+          marketCap: 712.3,
+          time: '20261215140000'
+        }
+      ],
+      themes: [{ id: 'ai-compute', name: 'AI算力', builtin: true }],
+      stockThemes: { sh688183: ['ai-compute'] },
+      themeStats: [],
+      alertRules: {},
+      alerts: [],
+      settings: { ...BASE_SETTINGS },
+      lastUpdatedAt: Date.now(),
+      isTradingHours: true,
+      source: 'tencent',
+      lastError: null
+    }
+
+    const rpcCalls: Array<{ method: string; input: unknown }> = []
+    let currentSnap = structuredClone(initialSnapshot)
+
+    const sandbox = await mountPanelSandbox(initialSnapshot, async (method, input) => {
+      rpcCalls.push({ method, input: structuredClone(input) })
+      if (method === 'stock.search') {
+        const q = String((input as { query?: string })?.query ?? '')
+        if (q === '茅台') {
+          return {
+            query: q,
+            source: 'tencent',
+            items: [
+              { code: 'sh600519', name: '贵州茅台', market: 'sh', typeLabel: 'A股', inWatchlist: false },
+              { code: 'sh688183', name: '生益电子', market: 'sh', typeLabel: 'A股', inWatchlist: true }
+            ]
+          }
+        }
+        return { query: q, source: 'tencent', items: [] }
+      }
+      if (method === 'stock.add') {
+        const raw = String((input as { code?: string })?.code ?? '')
+        const normalized = raw === '300454' ? 'sz300454' : raw
+        currentSnap = {
+          ...currentSnap,
+          watchlist: [normalized, ...currentSnap.watchlist]
+        }
+        return {
+          ok: true,
+          code: normalized,
+          matchedName: normalized === 'sh600519' ? '贵州茅台' : '深信服',
+          snapshot: structuredClone(currentSnap)
+        }
+      }
+      return undefined
+    })
+
+    const { getOrCreate, pluginEventHandlers, mockDoc } = sandbox
+    const btnToggleAdd = getOrCreate('btn-toggle-add')
+    const elAddBar = getOrCreate('add-bar')
+    const elAddInput = getOrCreate('add-code-input')
+    const elAddSuggestList = getOrCreate('add-suggest-list')
+
+    // 1. 点击「+自选」展开输入条并聚焦
+    btnToggleAdd.dispatch('click')
+    assert.equal(elAddBar.classList.contains('open'), true)
+    assert.equal(mockDoc.activeElement, elAddInput)
+
+    // 2. 中文 IME 拼音组字中不触发搜索请求，且 3 秒 quotes.updated 不打断输入或重置焦点
+    elAddInput.dispatch('compositionstart')
+    elAddInput.value = "mao'tai"
+    elAddInput.dispatch('input', { isComposing: true })
+    await new Promise((r) => setTimeout(r, 280))
+    assert.equal(
+      rpcCalls.some((c) => c.method === 'stock.search'),
+      false,
+      'IME 组字期间绝不能发送 stock.search'
+    )
+
+    pluginEventHandlers.get('quotes.updated')?.({
+      quotes: initialSnapshot.quotes,
+      themeStats: [],
+      lastUpdatedAt: Date.now(),
+      isTradingHours: true,
+      source: 'tencent',
+      lastError: null
+    })
+    assert.equal(elAddInput.value, "mao'tai", '3秒刷新不能清空组字中的输入内容')
+    assert.equal(mockDoc.activeElement, elAddInput, '3秒刷新不能抢走输入框焦点')
+
+    // 组字期间按 Enter 不能提交 stock.add
+    elAddInput.dispatch('keydown', { key: 'Enter', isComposing: true })
+    assert.equal(
+      rpcCalls.some((c) => c.method === 'stock.add'),
+      false,
+      'IME 组字中按 Enter 不得误提交添加'
+    )
+
+    // 3. 上屏「茅台」触发防抖搜索并展示候选列表（含名称、代码、市场/类型标签与已在自选标记）
+    elAddInput.value = '茅台'
+    elAddInput.dispatch('compositionend')
+    await new Promise((r) => setTimeout(r, 280))
+
+    const searchCalls = rpcCalls.filter((c) => c.method === 'stock.search')
+    assert.equal(searchCalls.length, 1)
+    assert.deepEqual(searchCalls[0].input, { query: '茅台', limit: 10 })
+    assert.equal(elAddSuggestList.classList.contains('open'), true)
+    assert.ok(elAddSuggestList.innerHTML.includes('贵州茅台'))
+    assert.ok(elAddSuggestList.innerHTML.includes('sh600519'))
+    assert.ok(elAddSuggestList.innerHTML.includes('沪·A股'))
+    assert.ok(elAddSuggestList.innerHTML.includes('已在自选'))
+
+    // 4. 候选列表展开时收到 3 秒 quotes.updated，下拉列表不能关闭且输入不能丢失
+    pluginEventHandlers.get('quotes.updated')?.({
+      quotes: initialSnapshot.quotes,
+      themeStats: [],
+      lastUpdatedAt: Date.now(),
+      isTradingHours: true,
+      source: 'tencent',
+      lastError: null
+    })
+    assert.equal(elAddSuggestList.classList.contains('open'), true, '3秒刷新不应关闭搜索候选列表')
+    assert.equal(elAddInput.value, '茅台')
+
+    // 5. 键盘 ArrowDown / ArrowUp / Escape / Enter 操作
+    elAddInput.dispatch('keydown', { key: 'ArrowDown' })
+    assert.ok(elAddSuggestList.innerHTML.includes('data-add-index="1"'))
+    assert.ok(elAddSuggestList.innerHTML.includes('aria-selected="true"'))
+
+    elAddInput.dispatch('keydown', { key: 'ArrowUp' })
+    // 按 Enter 选中第一项 sh600519 添加
+    elAddInput.dispatch('keydown', { key: 'Enter' })
+    await new Promise((r) => setTimeout(r, 15))
+
+    const addCallsAfterEnter = rpcCalls.filter((c) => c.method === 'stock.add')
+    assert.equal(addCallsAfterEnter.length, 1)
+    assert.deepEqual(addCallsAfterEnter[0].input, { code: 'sh600519' })
+    assert.equal(elAddInput.value, '')
+    assert.equal(elAddBar.classList.contains('open'), false)
+    assert.equal(elAddSuggestList.classList.contains('open'), false)
+
+    // 6. 保留原有「直接输入完整代码回车添加」快捷习惯（不等待防抖直接提交）
+    btnToggleAdd.dispatch('click')
+    elAddInput.value = '300454'
+    elAddInput.dispatch('input', { isComposing: false })
+    elAddInput.dispatch('keydown', { key: 'Enter' })
+    await new Promise((r) => setTimeout(r, 15))
+
+    const addCallsAfterCode = rpcCalls.filter((c) => c.method === 'stock.add')
+    assert.equal(addCallsAfterCode.length, 2)
+    assert.deepEqual(addCallsAfterCode[1].input, { code: '300454' })
+    assert.equal(elAddBar.classList.contains('open'), false)
+
+    // 7. Escape 关闭下拉候选，鼠标点击候选直接添加
+    btnToggleAdd.dispatch('click')
+    elAddInput.value = '茅台'
+    elAddInput.dispatch('input', { isComposing: false })
+    await new Promise((r) => setTimeout(r, 280))
+    assert.equal(elAddSuggestList.classList.contains('open'), true)
+
+    elAddInput.dispatch('keydown', { key: 'Escape' })
+    assert.equal(elAddSuggestList.classList.contains('open'), false, 'Escape 应先收起候选下拉列表')
+    assert.equal(elAddBar.classList.contains('open'), true, '首次 Escape 应保留输入条继续编辑')
+
+    // 再次输入触发候选并鼠标点击添加
+    elAddInput.dispatch('input', { isComposing: false })
+    await new Promise((r) => setTimeout(r, 280))
+    assert.equal(elAddSuggestList.classList.contains('open'), true)
+    const clickedItem = new MockElement()
+    clickedItem.setAttribute('data-add-code', 'sh600519')
+    clickedItem.setAttribute('data-add-name', '贵州茅台')
+    clickedItem.setAttribute('data-add-in-watchlist', '0')
+    elAddSuggestList.dispatch('click', {
+      target: { closest: (sel: string) => (sel === '[data-add-code]' ? clickedItem : null) }
+    })
+    await new Promise((r) => setTimeout(r, 15))
+
+    const addCallsAfterClick = rpcCalls.filter((c) => c.method === 'stock.add')
+    assert.equal(addCallsAfterClick.length, 3)
+    assert.deepEqual(addCallsAfterClick[2].input, { code: 'sh600519' })
+    assert.equal(elAddBar.classList.contains('open'), false)
+  })
+
+  test('沙箱 DOM 回归：异动开关关闭时隐藏异动 Tab（并自动切回全部 Tab）、隐藏列表角标与详情抽屉预警区，重新开启后完整恢复', async () => {
+    const initialSnapshot = {
+      watchlist: ['sh688183', 'sz300454'],
+      statusBarCodes: ['sh688183'],
+      quotes: [
+        {
+          code: 'sh688183',
+          name: '生益电子',
+          price: 82.8,
+          prevClose: 89.03,
+          open: 91,
+          high: 91,
+          low: 82.28,
+          change: -6.23,
+          changePct: -7.0,
+          volume: 165113,
+          amount: 142690,
+          turnover: 1.97,
+          pe: 31.38,
+          marketCap: 712.3,
+          time: '20261222134500'
+        },
+        {
+          code: 'sz300454',
+          name: '深信服',
+          price: 146.5,
+          prevClose: 138.02,
+          open: 139,
+          high: 148,
+          low: 138,
+          change: 8.48,
+          changePct: 6.14,
+          volume: 191515,
+          amount: 259883,
+          turnover: 5.12,
+          pe: 88.5,
+          marketCap: 612,
+          time: '20261222134500'
+        }
+      ],
+      themes: [{ id: 'ai-compute', name: 'AI算力', builtin: true }],
+      stockThemes: { sh688183: ['ai-compute'] },
+      themeStats: [],
+      alertRules: {
+        sz300454: { targetHigh: 150, targetLow: 120, customChangePct: 5 }
+      },
+      alerts: [
+        {
+          id: 'alert-1',
+          code: 'sz300454',
+          name: '深信服',
+          kind: 'daily_change',
+          ruleKey: 'sz300454:daily_up',
+          title: '🚀 大涨异动：深信服 +6.14%',
+          body: 'sz300454 现价 146.50，单日涨跌幅突破 ±5%',
+          price: 146.5,
+          changePct: 6.14,
+          triggeredAt: Date.parse('2026-12-22T02:05:00Z')
+        }
+      ],
+      settings: { ...BASE_SETTINGS, showAlerts: true },
+      lastUpdatedAt: Date.now(),
+      isTradingHours: true,
+      source: 'tencent',
+      lastError: null
+    }
+
+    const rpcCalls: Array<{ method: string; input: unknown }> = []
+    let currentSnap = structuredClone(initialSnapshot)
+
+    const sandbox = await mountPanelSandbox(initialSnapshot, async (method, input) => {
+      rpcCalls.push({ method, input: structuredClone(input) })
+      if (method === 'settings.setShowAlerts') {
+        const showAlerts = Boolean((input as { showAlerts?: boolean })?.showAlerts)
+        currentSnap = {
+          ...currentSnap,
+          settings: { ...currentSnap.settings, showAlerts }
+        }
+        return { ok: true, showAlerts, snapshot: structuredClone(currentSnap) }
+      }
+      return undefined
+    })
+
+    const { getOrCreate, tabAllBtn, tabAlertsBtn, elContent, pluginEventHandlers } = sandbox
+    const btnAlerts = getOrCreate('btn-alerts')
+    const detailAlertSection = getOrCreate('detail-alert-section')
+    const elToast = getOrCreate('toast')
+
+    // 1. 初始开启状态：开关高亮、异动 Tab 可见、列表中显示单股预警角标 🔔、详情抽屉显示预警设置区
+    assert.equal(btnAlerts.classList.contains('active'), true)
+    assert.equal(btnAlerts.classList.contains('toggle-off'), false)
+    assert.equal(btnAlerts.getAttribute('aria-pressed'), 'true')
+    assert.equal(tabAlertsBtn.classList.contains('hidden'), false)
+    assert.notEqual(tabAlertsBtn.style.display, 'none')
+    assert.ok(elContent.innerHTML.includes('🔔'), '开启异动时已设预警的股票应显示 🔔 角标')
+
+    // 打开深信服详情抽屉，并切到「异动」Tab
+    const stockRowSz = new MockElement()
+    stockRowSz.setAttribute('data-code', 'sz300454')
+    elContent.dispatch('click', { target: { closest: () => stockRowSz } })
+    assert.equal(detailAlertSection.classList.contains('hidden'), false)
+    assert.notEqual(detailAlertSection.style.display, 'none')
+
+    tabAlertsBtn.dispatch('click')
+    assert.equal(tabAlertsBtn.classList.contains('active'), true)
+    assert.ok(elContent.innerHTML.includes('今日异动共 1 条'))
+
+    // 2. 在「异动」Tab 下点击顶部「异动」开关关闭
+    btnAlerts.dispatch('click')
+    await new Promise((r) => setTimeout(r, 15))
+
+    const toggleCalls = rpcCalls.filter((c) => c.method === 'settings.setShowAlerts')
+    assert.equal(toggleCalls.length, 1)
+    assert.deepEqual(toggleCalls[0].input, { showAlerts: false })
+
+    // 校验开关置灰、异动 Tab 隐藏、自动切回「全部」Tab、角标隐藏、详情抽屉预警区隐藏
+    assert.equal(btnAlerts.classList.contains('active'), false)
+    assert.equal(btnAlerts.classList.contains('toggle-off'), true)
+    assert.equal(btnAlerts.getAttribute('aria-pressed'), 'false')
+    assert.equal(tabAlertsBtn.classList.contains('hidden'), true)
+    assert.equal(tabAlertsBtn.style.display, 'none')
+    assert.equal(tabAlertsBtn.classList.contains('active'), false)
+    assert.equal(tabAllBtn.classList.contains('active'), true, '关闭异动时应自动切回「全部」Tab')
+    assert.equal(elContent.innerHTML.includes('今日异动'), false)
+    assert.ok(elContent.innerHTML.includes('深信服'), '自动切回全部 Tab 后应展示股票列表')
+    assert.equal(elContent.innerHTML.includes('🔔'), false, '关闭异动时股票列表不应显示 🔔 预警角标')
+    assert.equal(detailAlertSection.classList.contains('hidden'), true)
+    assert.equal(detailAlertSection.style.display, 'none')
+    assert.ok(elToast.textContent.includes('关闭异动'))
+
+    // 关闭状态下误触发点击异动 Tab 应被忽略，保持在全部 Tab
+    tabAlertsBtn.dispatch('click')
+    assert.equal(tabAllBtn.classList.contains('active'), true)
+    assert.equal(tabAlertsBtn.classList.contains('active'), false)
+
+    // 3. 再次点击「异动」开关重新开启：完整恢复显示与交互
+    btnAlerts.dispatch('click')
+    await new Promise((r) => setTimeout(r, 15))
+
+    const toggleCalls2 = rpcCalls.filter((c) => c.method === 'settings.setShowAlerts')
+    assert.equal(toggleCalls2.length, 2)
+    assert.deepEqual(toggleCalls2[1].input, { showAlerts: true })
+
+    assert.equal(btnAlerts.classList.contains('active'), true)
+    assert.equal(btnAlerts.classList.contains('toggle-off'), false)
+    assert.equal(btnAlerts.getAttribute('aria-pressed'), 'true')
+    assert.equal(tabAlertsBtn.classList.contains('hidden'), false)
+    assert.equal(tabAlertsBtn.style.display, '')
+    assert.equal(detailAlertSection.classList.contains('hidden'), false)
+    assert.equal(detailAlertSection.style.display, '')
+    assert.ok(elContent.innerHTML.includes('🔔'), '重新开启异动后应恢复显示 🔔 角标')
+
+    // 重新开启后可正常切回异动 Tab 查看保留的历史异动
+    tabAlertsBtn.dispatch('click')
+    assert.equal(tabAlertsBtn.classList.contains('active'), true)
+    assert.ok(elContent.innerHTML.includes('今日异动共 1 条'))
+
+    // 4. 模拟通过 Orca 设置面板修改 showAlerts: false 推送 state.changed：同样实时同步并切回全部 Tab
+    const externalOffSnap = structuredClone(currentSnap)
+    externalOffSnap.settings.showAlerts = false
+    pluginEventHandlers.get('state.changed')?.({ snapshot: externalOffSnap })
+    assert.equal(tabAlertsBtn.classList.contains('hidden'), true)
+    assert.equal(tabAllBtn.classList.contains('active'), true)
+    assert.equal(detailAlertSection.classList.contains('hidden'), true)
+    assert.equal(elContent.innerHTML.includes('🔔'), false)
   })
 })

@@ -32,7 +32,7 @@ const WHITELISTED_KEYS = [
 /**
  * 规范化 A 股 / ETF / 指数代码：
  * - sh688183 / sz300454 / bj430047 -> 小写
- * - 6位纯数字：6/5/9 开头 -> sh，0/2/3/1 开头 -> sz，4/8 开头 -> bj
+ * - 6位纯数字：92 开头 -> bj，6/5/9 开头 -> sh，0/2/3/1 开头 -> sz，4/8 开头 -> bj
  */
 export function normalizeStockCode(raw: string): string | null {
   const cleaned = raw.trim().toLowerCase()
@@ -42,6 +42,7 @@ export function normalizeStockCode(raw: string): string | null {
   }
   if (/^\d{6}$/.test(cleaned)) {
     const first = cleaned[0]
+    if (cleaned.startsWith('92')) return `bj${cleaned}`
     if (first === '6' || first === '5' || first === '9') return `sh${cleaned}`
     if (first === '0' || first === '1' || first === '2' || first === '3') return `sz${cleaned}`
     if (first === '4' || first === '8') return `bj${cleaned}`

@@ -4,6 +4,29 @@ export type QuoteSource = 'tencent' | 'sina' | 'none'
 
 export type IntradaySource = 'tencent' | 'eastmoney' | 'none'
 
+export type SearchSource = 'tencent' | 'eastmoney' | 'none'
+
+export type StockMarket = 'sh' | 'sz' | 'bj'
+
+export interface StockSearchCandidate {
+  code: string
+  name: string
+  market: StockMarket
+  typeLabel: string
+  pinyin?: string
+}
+
+export interface StockSearchItem extends StockSearchCandidate {
+  inWatchlist: boolean
+}
+
+export interface StockSearchResult {
+  query: string
+  source: SearchSource
+  items: StockSearchItem[]
+  error?: string
+}
+
 export interface StockQuote {
   code: string
   name: string
@@ -97,6 +120,7 @@ export interface AlertRecord {
 
 export interface PluginSettings {
   showStatusBar: boolean
+  showAlerts: boolean
   refreshIntervalMs: number
   colorMode: ColorMode
   stealthColor: string

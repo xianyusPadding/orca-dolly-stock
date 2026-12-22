@@ -107,6 +107,15 @@
         gap: 5px;
       }
 
+      .toolbar-actions {
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+
+      .toolbar-actions .icon-btn {
+        padding: 0 6px;
+      }
+
       .search-input {
         flex: 1;
         min-width: 0;
@@ -180,6 +189,23 @@
         color: var(--fg);
       }
 
+      .icon-btn.toggle-off {
+        background: transparent;
+        color: var(--fg-muted);
+        border-color: var(--border);
+        opacity: 0.72;
+      }
+
+      .icon-btn.toggle-off:hover {
+        background: var(--bg-hover);
+        color: var(--fg);
+        opacity: 1;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
       /* Tabs */
       .tabs-row {
         display: flex;
@@ -241,18 +267,146 @@
         text-overflow: ellipsis;
       }
 
-      /* 添加自选股折叠条 */
+      /* 添加自选股折叠条与模糊搜索候选下拉 */
       .add-bar {
         display: none;
+        position: relative;
+        flex-direction: column;
         padding: 6px 8px;
         gap: 6px;
         border-bottom: 1px solid var(--border);
         background: var(--bg-elevated);
         flex-shrink: 0;
+        z-index: 30;
       }
 
       .add-bar.open {
         display: flex;
+      }
+
+      .add-input-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+      }
+
+      .add-suggest-list {
+        display: none;
+        position: absolute;
+        top: calc(100% - 1px);
+        left: 8px;
+        right: 8px;
+        max-height: 240px;
+        overflow-y: auto;
+        border: 1px solid var(--border-active);
+        border-radius: 6px;
+        background: var(--bg-elevated);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
+        z-index: 35;
+      }
+
+      [data-theme="light"] .add-suggest-list {
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+      }
+
+      .add-suggest-list.open {
+        display: block;
+      }
+
+      .add-suggest-item {
+        width: 100%;
+        border: none;
+        border-bottom: 1px solid var(--border);
+        background: transparent;
+        color: var(--fg);
+        padding: 6px 8px;
+        font-size: 11px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        text-align: left;
+      }
+
+      .add-suggest-item:last-child {
+        border-bottom: none;
+      }
+
+      .add-suggest-item:hover,
+      .add-suggest-item.active {
+        background: var(--bg-active);
+      }
+
+      .add-suggest-item.active {
+        box-shadow: inset 2px 0 0 var(--accent);
+      }
+
+      body[data-mode="stealth"] .add-suggest-item.active,
+      body[data-mode="minimal"] .add-suggest-item.active {
+        box-shadow: inset 2px 0 0 var(--fg-muted);
+      }
+
+      .add-suggest-main {
+        min-width: 0;
+        flex: 1;
+        display: flex;
+        align-items: baseline;
+        gap: 5px;
+        overflow: hidden;
+      }
+
+      .add-suggest-name {
+        font-weight: 500;
+        color: var(--fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .add-suggest-code {
+        font-size: 10px;
+        color: var(--fg-muted);
+        font-family: var(--font-mono);
+        flex-shrink: 0;
+      }
+
+      .add-suggest-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+
+      .add-suggest-tag {
+        font-size: 10px;
+        padding: 1px 5px;
+        border-radius: 4px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--fg-muted);
+        white-space: nowrap;
+      }
+
+      .add-suggest-status {
+        font-size: 10px;
+        color: var(--fg-muted);
+        white-space: nowrap;
+      }
+
+      .add-suggest-status.added {
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--bg-hover);
+        color: var(--fg-muted);
+      }
+
+      .add-suggest-empty {
+        padding: 10px 8px;
+        text-align: center;
+        font-size: 11px;
+        color: var(--fg-muted);
       }
 
       /* Toast 消息条 */
@@ -1081,9 +1235,10 @@
             <option value="default">默认</option>
           </select>
         </div>
-        <div class="toolbar-row">
+        <div class="toolbar-row toolbar-actions">
           <button id="btn-mode" class="icon-btn" title="切换配色模式：摸鱼深灰 / 标准红绿 / 极简隐蔽">摸鱼</button>
           <button id="btn-statusbar" class="icon-btn active" title="状态栏快捷操作 / 开启或隐藏状态栏展示">状态栏</button>
+          <button id="btn-alerts" class="icon-btn active" aria-pressed="true" title="开启或关闭异动板块与盘中异动监控">异动</button>
           <button id="btn-refresh" class="icon-btn" title="立即刷新行情">刷新</button>
           <button id="btn-import" class="icon-btn" title="重新从 VS Code LeekFund 安全导入自选">导Leek</button>
           <button id="btn-toggle-add" class="icon-btn" title="添加自选股">+自选</button>
@@ -1131,8 +1286,17 @@
 
       <!-- 添加自选条 -->
       <div id="add-bar" class="add-bar">
-        <input id="add-code-input" class="search-input" type="text" placeholder="输入代码，如 300454 或 sh688183" />
-        <button id="btn-add-confirm" class="icon-btn active">添加</button>
+        <div class="add-input-row">
+          <input
+            id="add-code-input"
+            class="search-input"
+            type="text"
+            autocomplete="off"
+            placeholder="输入代码 / 名称 / 拼音，如 茅台、ndsd、600519"
+          />
+          <button id="btn-add-confirm" class="icon-btn active">添加</button>
+        </div>
+        <div id="add-suggest-list" class="add-suggest-list" role="listbox" aria-label="股票搜索候选"></div>
       </div>
 
       <!-- Toast 提示 -->
@@ -1143,7 +1307,7 @@
         <div class="tabs">
           <button class="tab-btn active" data-tab="all">全部 <span id="count-all" class="badge">0</span></button>
           <button class="tab-btn" data-tab="themes">题材 <span id="count-themes" class="badge">0</span></button>
-          <button class="tab-btn" data-tab="alerts">异动 <span id="count-alerts" class="badge">0</span></button>
+          <button id="tab-alerts" class="tab-btn" data-tab="alerts">异动 <span id="count-alerts" class="badge">0</span></button>
         </div>
         <div id="status-meta" class="status-meta">加载中...</div>
       </div>
@@ -1171,7 +1335,7 @@
           <canvas id="intraday-canvas"></canvas>
           <div id="chart-tooltip" class="chart-tooltip"></div>
         </div>
-        <div class="detail-section">
+        <div id="detail-alert-section" class="detail-section">
           <div class="section-title">
             <span>预警规则（单股自定义）</span>
             <button id="btn-rule-clear" class="mini-btn" title="清除单股预警">清除</button>
@@ -1209,7 +1373,18 @@
           sbEditingSlot: null,
           sbPickerSearch: '',
           sbPickerComposing: false,
-          sbDrag: null
+          sbDrag: null,
+          addComposing: false,
+          addQuery: '',
+          addLastQuery: '',
+          addSearchSeq: 0,
+          addDebounceTimer: null,
+          addLoading: false,
+          addError: null,
+          addResults: [],
+          addActiveIndex: -1,
+          addDropdownOpen: false,
+          addSubmitting: false
         }
 
         const $ = (id) => document.getElementById(id)
@@ -1218,6 +1393,7 @@
         const elSort = $('sort-select')
         const elBtnMode = $('btn-mode')
         const elBtnStatusBar = $('btn-statusbar')
+        const elBtnAlerts = $('btn-alerts')
         const elBtnRefresh = $('btn-refresh')
         const elBtnImport = $('btn-import')
         const elBtnToggleAdd = $('btn-toggle-add')
@@ -1234,12 +1410,15 @@
         const elAddBar = $('add-bar')
         const elAddInput = $('add-code-input')
         const elBtnAddConfirm = $('btn-add-confirm')
+        const elAddSuggestList = $('add-suggest-list')
         const elToast = $('toast')
         const elStatusMeta = $('status-meta')
         const elCountAll = $('count-all')
         const elCountThemes = $('count-themes')
         const elCountAlerts = $('count-alerts')
+        const elTabAlerts = $('tab-alerts')
         const elDrawer = $('detail-drawer')
+        const elDetailAlertSection = $('detail-alert-section')
         const elCanvas = $('intraday-canvas')
         const elTooltip = $('chart-tooltip')
 
@@ -1333,6 +1512,16 @@
           return { fg: trimmed, metric: trimmed, muted: '#8b92a0' }
         }
 
+        function isAlertsEnabled() {
+          return state.snapshot?.settings?.showAlerts !== false
+        }
+
+        function syncActiveTabButtons() {
+          document.querySelectorAll('.tab-btn').forEach((btn) => {
+            btn.classList.toggle('active', btn.getAttribute('data-tab') === state.tab)
+          })
+        }
+
         function applySettingsVisual() {
           const s = state.snapshot?.settings
           if (!s) return
@@ -1349,6 +1538,23 @@
           elBtnStatusBar.title = showSb
             ? '打开状态栏快捷操作悬浮窗（开关状态栏 / 拖拽排序 / 单个切换）'
             : '状态栏已隐藏，点击打开状态栏快捷操作悬浮窗以重新开启'
+          const showAlerts = s.showAlerts !== false
+          if (elBtnAlerts) {
+            elBtnAlerts.classList.toggle('active', showAlerts)
+            elBtnAlerts.classList.toggle('toggle-off', !showAlerts)
+            elBtnAlerts.setAttribute('aria-pressed', String(showAlerts))
+            elBtnAlerts.title = showAlerts
+              ? '异动监控已开启，点击关闭并隐藏所有异动板块'
+              : '异动监控已关闭，点击重新开启异动板块'
+          }
+          if (elTabAlerts) {
+            elTabAlerts.classList.toggle('hidden', !showAlerts)
+            elTabAlerts.style.display = showAlerts ? '' : 'none'
+          }
+          if (elDetailAlertSection) {
+            elDetailAlertSection.classList.toggle('hidden', !showAlerts)
+            elDetailAlertSection.style.display = showAlerts ? '' : 'none'
+          }
         }
 
         function cleanupStatusBarDrag() {
@@ -1668,7 +1874,7 @@
         function renderStockRowHtml(q) {
           const snap = state.snapshot
           const isPinned = snap.statusBarCodes.includes(q.code)
-          const hasRule = Boolean(snap.alertRules[q.code])
+          const hasRule = isAlertsEnabled() && Boolean(snap.alertRules[q.code])
           const cls = dirClass(q.changePct)
           const arrow = q.changePct > 0 ? '▲' : q.changePct < 0 ? '▼' : '•'
           const mode = snap.settings.colorMode
@@ -1852,6 +2058,12 @@
             <div class="metric-item"><span class="metric-label">换手</span><span>${q.turnover.toFixed(2)}%</span></div>
             <div class="metric-item"><span class="metric-label">总市值</span><span>${q.marketCap != null ? q.marketCap.toFixed(0) + '亿' : '--'}</span></div>
           `
+
+          const showAlerts = isAlertsEnabled()
+          if (elDetailAlertSection) {
+            elDetailAlertSection.classList.toggle('hidden', !showAlerts)
+            elDetailAlertSection.style.display = showAlerts ? '' : 'none'
+          }
 
           const rule = snap.alertRules[q.code] || {}
           const activeEl = document.activeElement
@@ -2047,6 +2259,10 @@
 
         function render() {
           if (!state.snapshot) return
+          if (!isAlertsEnabled() && state.tab === 'alerts') {
+            state.tab = 'all'
+            syncActiveTabButtons()
+          }
           applySettingsVisual()
           renderHeaderMeta()
           if (state.tab === 'all') renderAllTab()
@@ -2101,9 +2317,10 @@
 
         document.querySelectorAll('.tab-btn').forEach((btn) => {
           btn.addEventListener('click', () => {
-            document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'))
-            btn.classList.add('active')
-            state.tab = btn.getAttribute('data-tab') || 'all'
+            const nextTab = btn.getAttribute('data-tab') || 'all'
+            if (nextTab === 'alerts' && !isAlertsEnabled()) return
+            state.tab = nextTab
+            syncActiveTabButtons()
             render()
           })
         })
@@ -2119,6 +2336,19 @@
 
         elBtnStatusBar.addEventListener('click', () => {
           setStatusBarPopover(!state.sbPopoverOpen, null)
+        })
+
+        elBtnAlerts.addEventListener('click', async () => {
+          const next = !isAlertsEnabled()
+          elBtnAlerts.disabled = true
+          try {
+            const res = await window.orca.plugin.request('settings.setShowAlerts', { showAlerts: next })
+            state.snapshot = res.snapshot
+            render()
+            showToast(next ? '已开启异动板块与监控' : '已关闭异动，隐藏全部异动板块')
+          } finally {
+            elBtnAlerts.disabled = false
+          }
         })
 
         elSbBackdrop.addEventListener('click', () => setStatusBarPopover(false))
@@ -2440,29 +2670,331 @@
           }
         })
 
-        elBtnToggleAdd.addEventListener('click', () => {
-          elAddBar.classList.toggle('open')
-          if (elAddBar.classList.contains('open')) elAddInput.focus()
-        })
-
-        async function submitAddStock() {
-          const code = elAddInput.value.trim()
-          if (!code) return
-          const res = await window.orca.plugin.request('stock.add', { code })
-          state.snapshot = res.snapshot
-          if (res.ok) {
-            elAddInput.value = ''
-            elAddBar.classList.remove('open')
-            showToast(`已添加自选 ${res.code}`)
-          } else {
-            showToast(res.error || '添加失败')
-          }
-          render()
+        function marketBadgeLabel(market, typeLabel) {
+          const mMap = { sh: '沪', sz: '深', bj: '京' }
+          const prefix = mMap[market] || ''
+          if (!prefix) return typeLabel || ''
+          return typeLabel ? `${prefix}·${typeLabel}` : prefix
         }
 
-        elBtnAddConfirm.addEventListener('click', submitAddStock)
+        function closeAddDropdown() {
+          state.addDropdownOpen = false
+          state.addActiveIndex = -1
+          elAddSuggestList.classList.remove('open')
+        }
+
+        function syncAddResultsWatchlist() {
+          if (!state.snapshot || state.addResults.length === 0) return
+          const wSet = new Set(state.snapshot.watchlist || [])
+          state.addResults = state.addResults.map((item) => ({
+            ...item,
+            inWatchlist: wSet.has(item.code)
+          }))
+        }
+
+        function renderAddSuggestions() {
+          elAddSuggestList.classList.toggle('open', state.addDropdownOpen)
+          if (!state.addDropdownOpen) return
+
+          if (state.addLoading && state.addResults.length === 0) {
+            elAddSuggestList.innerHTML = '<div class="add-suggest-empty">正在检索标的...</div>'
+            return
+          }
+
+          if (state.addError && state.addResults.length === 0) {
+            elAddSuggestList.innerHTML = `<div class="add-suggest-empty">${escapeHtml(state.addError)}</div>`
+            return
+          }
+
+          if (state.addResults.length === 0) {
+            elAddSuggestList.innerHTML =
+              '<div class="add-suggest-empty">未找到匹配标的，可直接输入 6 位代码回车添加</div>'
+            return
+          }
+
+          elAddSuggestList.innerHTML = state.addResults
+            .map((item, idx) => {
+              const isActive = idx === state.addActiveIndex
+              const badge = marketBadgeLabel(item.market, item.typeLabel)
+              const statusHtml = item.inWatchlist
+                ? '<span class="add-suggest-status added">已在自选</span>'
+                : '<span class="add-suggest-status">+ 添加</span>'
+              return `
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected="${isActive ? 'true' : 'false'}"
+                  class="add-suggest-item${isActive ? ' active' : ''}${item.inWatchlist ? ' in-watchlist' : ''}"
+                  data-add-code="${escapeHtml(item.code)}"
+                  data-add-name="${escapeHtml(item.name)}"
+                  data-add-in-watchlist="${item.inWatchlist ? '1' : '0'}"
+                  data-add-index="${idx}"
+                >
+                  <span class="add-suggest-main">
+                    <span class="add-suggest-name">${escapeHtml(item.name)}</span>
+                    <span class="add-suggest-code">${escapeHtml(item.code)}</span>
+                  </span>
+                  <span class="add-suggest-meta">
+                    ${badge ? `<span class="add-suggest-tag">${escapeHtml(badge)}</span>` : ''}
+                    ${statusHtml}
+                  </span>
+                </button>
+              `
+            })
+            .join('')
+
+          if (state.addActiveIndex >= 0) {
+            const activeEl = elAddSuggestList.querySelector?.(`[data-add-index="${state.addActiveIndex}"]`)
+            activeEl?.scrollIntoView?.({ block: 'nearest' })
+          }
+        }
+
+        async function executeAddSearch(query) {
+          if (state.addComposing || !elAddBar.classList.contains('open')) return
+          const seq = ++state.addSearchSeq
+          state.addLoading = true
+          state.addError = null
+          state.addDropdownOpen = true
+          renderAddSuggestions()
+
+          try {
+            const res = await window.orca.plugin.request('stock.search', { query, limit: 10 })
+            if (seq !== state.addSearchSeq || state.addComposing || !elAddBar.classList.contains('open')) {
+              return
+            }
+            if (elAddInput.value.trim() !== query) return
+
+            const wSet = new Set(state.snapshot?.watchlist || [])
+            const items = Array.isArray(res?.items)
+              ? res.items.map((item) => ({
+                  ...item,
+                  inWatchlist: Boolean(item.inWatchlist || wSet.has(item.code))
+                }))
+              : []
+            state.addResults = items
+            state.addLastQuery = query
+            state.addLoading = false
+            state.addError = res?.error || null
+            const isExactCode = /^(?:sh|sz|bj)?\d{6}$/i.test(query)
+            state.addActiveIndex = items.length > 0 && !isExactCode ? 0 : -1
+            state.addDropdownOpen = true
+            renderAddSuggestions()
+          } catch {
+            if (seq !== state.addSearchSeq || state.addComposing) return
+            state.addLoading = false
+            state.addResults = []
+            state.addActiveIndex = -1
+            state.addError = '搜索请求失败，可直接输入代码回车添加'
+            state.addDropdownOpen = true
+            renderAddSuggestions()
+          }
+        }
+
+        function scheduleAddSearch(rawQuery) {
+          if (state.addDebounceTimer) {
+            clearTimeout(state.addDebounceTimer)
+            state.addDebounceTimer = null
+          }
+          const q = String(rawQuery || '').trim()
+          state.addQuery = rawQuery
+          if (!q) {
+            state.addSearchSeq += 1
+            state.addLoading = false
+            state.addError = null
+            state.addResults = []
+            state.addLastQuery = ''
+            closeAddDropdown()
+            elAddSuggestList.innerHTML = ''
+            return
+          }
+          state.addDebounceTimer = setTimeout(() => {
+            state.addDebounceTimer = null
+            void executeAddSearch(q)
+          }, 250)
+        }
+
+        elBtnToggleAdd.addEventListener('click', () => {
+          const willOpen = !elAddBar.classList.contains('open')
+          elAddBar.classList.toggle('open', willOpen)
+          if (willOpen) {
+            elAddInput.focus()
+            const q = elAddInput.value.trim()
+            if (q && state.addResults.length > 0 && state.addLastQuery === q) {
+              state.addDropdownOpen = true
+              renderAddSuggestions()
+            } else if (q) {
+              scheduleAddSearch(elAddInput.value)
+            }
+          } else {
+            if (state.addDebounceTimer) {
+              clearTimeout(state.addDebounceTimer)
+              state.addDebounceTimer = null
+            }
+            closeAddDropdown()
+          }
+        })
+
+        async function submitAddStock(explicitCode, explicitName) {
+          if (state.addSubmitting) return
+          const activeItem =
+            !explicitCode &&
+            state.addDropdownOpen &&
+            state.addActiveIndex >= 0 &&
+            state.addActiveIndex < state.addResults.length
+              ? state.addResults[state.addActiveIndex]
+              : null
+
+          const rawCode = explicitCode || activeItem?.code || elAddInput.value.trim()
+          if (!rawCode) return
+
+          if (activeItem?.inWatchlist && !explicitCode) {
+            showToast(`「${activeItem.name}」已在自选列表中`)
+            void selectStock(activeItem.code)
+            closeAddDropdown()
+            return
+          }
+
+          state.addSubmitting = true
+          elBtnAddConfirm.disabled = true
+          try {
+            const res = await window.orca.plugin.request('stock.add', { code: rawCode })
+            state.snapshot = res.snapshot
+            if (res.ok) {
+              const label = explicitName || activeItem?.name || res.matchedName
+              elAddInput.value = ''
+              state.addQuery = ''
+              state.addSearchSeq += 1
+              state.addResults = []
+              state.addLastQuery = ''
+              state.addError = null
+              closeAddDropdown()
+              elAddSuggestList.innerHTML = ''
+              elAddBar.classList.remove('open')
+              showToast(label ? `已添加自选 ${label} (${res.code})` : `已添加自选 ${res.code}`)
+            } else {
+              showToast(res.error || '添加失败')
+            }
+            render()
+          } finally {
+            state.addSubmitting = false
+            elBtnAddConfirm.disabled = false
+          }
+        }
+
+        elBtnAddConfirm.addEventListener('click', () => {
+          void submitAddStock()
+        })
+
+        elAddInput.addEventListener('compositionstart', () => {
+          state.addComposing = true
+          if (state.addDebounceTimer) {
+            clearTimeout(state.addDebounceTimer)
+            state.addDebounceTimer = null
+          }
+        })
+
+        elAddInput.addEventListener('compositionend', () => {
+          state.addComposing = false
+          scheduleAddSearch(elAddInput.value)
+        })
+
+        elAddInput.addEventListener('input', (e) => {
+          if (e.isComposing || state.addComposing) return
+          scheduleAddSearch(elAddInput.value)
+        })
+
+        elAddInput.addEventListener('focus', () => {
+          const q = elAddInput.value.trim()
+          if (q && state.addResults.length > 0 && state.addLastQuery === q && !state.addDropdownOpen) {
+            syncAddResultsWatchlist()
+            state.addDropdownOpen = true
+            renderAddSuggestions()
+          }
+        })
+
         elAddInput.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') void submitAddStock()
+          if (e.isComposing || state.addComposing || e.keyCode === 229) return
+
+          if (e.key === 'ArrowDown') {
+            if (state.addResults.length > 0) {
+              e.preventDefault()
+              if (!state.addDropdownOpen) {
+                state.addDropdownOpen = true
+                state.addActiveIndex = 0
+              } else {
+                state.addActiveIndex = (state.addActiveIndex + 1) % state.addResults.length
+              }
+              renderAddSuggestions()
+            }
+            return
+          }
+
+          if (e.key === 'ArrowUp') {
+            if (state.addResults.length > 0) {
+              e.preventDefault()
+              if (!state.addDropdownOpen) {
+                state.addDropdownOpen = true
+                state.addActiveIndex = state.addResults.length - 1
+              } else {
+                state.addActiveIndex =
+                  state.addActiveIndex <= 0 ? state.addResults.length - 1 : state.addActiveIndex - 1
+              }
+              renderAddSuggestions()
+            }
+            return
+          }
+
+          if (e.key === 'Escape') {
+            if (state.addDropdownOpen) {
+              e.preventDefault()
+              e.stopPropagation()
+              closeAddDropdown()
+            } else if (elAddBar.classList.contains('open')) {
+              e.preventDefault()
+              e.stopPropagation()
+              if (state.addDebounceTimer) {
+                clearTimeout(state.addDebounceTimer)
+                state.addDebounceTimer = null
+              }
+              elAddBar.classList.remove('open')
+            }
+            return
+          }
+
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            void submitAddStock()
+          }
+        })
+
+        elAddSuggestList.addEventListener('mousedown', (e) => {
+          const itemEl = e.target?.closest?.('[data-add-code]')
+          if (itemEl) {
+            e.preventDefault()
+          }
+        })
+
+        elAddSuggestList.addEventListener('click', (e) => {
+          const itemEl = e.target?.closest?.('[data-add-code]')
+          if (!itemEl) return
+          const code = itemEl.getAttribute('data-add-code')
+          const name = itemEl.getAttribute('data-add-name') || ''
+          const inWatchlist = itemEl.getAttribute('data-add-in-watchlist') === '1'
+          if (!code) return
+          if (inWatchlist) {
+            showToast(`「${name || code}」已在自选列表中`)
+            void selectStock(code)
+            closeAddDropdown()
+            return
+          }
+          void submitAddStock(code, name)
+        })
+
+        window.addEventListener('click', (e) => {
+          if (!state.addDropdownOpen) return
+          if (e.target && typeof e.target.closest === 'function' && !e.target.closest('#add-bar')) {
+            closeAddDropdown()
+          }
         })
 
         // 内容区事件委托
@@ -2661,6 +3193,10 @@
             if (payload?.snapshot) {
               state.snapshot = payload.snapshot
               render()
+              if (state.addDropdownOpen && !state.addComposing && state.addResults.length > 0) {
+                syncAddResultsWatchlist()
+                renderAddSuggestions()
+              }
             }
           })
 

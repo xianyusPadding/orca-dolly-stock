@@ -6,6 +6,7 @@ import type {
   QuoteSource,
   StockAlertRule,
   StockQuote,
+  StockSearchResult,
   ThemeGroupStats
 } from './types'
 
@@ -19,9 +20,13 @@ declare module 'orca' {
       input?: undefined
       output: BoardSnapshot
     }
+    'stock.search': {
+      input: { query: string; limit?: number }
+      output: StockSearchResult
+    }
     'stock.add': {
       input: { code: string }
-      output: { ok: boolean; code?: string; error?: string; snapshot: BoardSnapshot }
+      output: { ok: boolean; code?: string; matchedName?: string; error?: string; snapshot: BoardSnapshot }
     }
     'stock.remove': {
       input: { code: string }
@@ -62,6 +67,10 @@ declare module 'orca' {
     'settings.setShowStatusBar': {
       input: { showStatusBar: boolean }
       output: { ok: boolean; showStatusBar: boolean; snapshot: BoardSnapshot }
+    }
+    'settings.setShowAlerts': {
+      input: { showAlerts: boolean }
+      output: { ok: boolean; showAlerts: boolean; snapshot: BoardSnapshot }
     }
     'statusBar.switchSlot': {
       input?: { slotIndex?: number | null; code?: string }

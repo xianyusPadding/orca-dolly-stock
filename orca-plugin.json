@@ -152,6 +152,13 @@
         "default": true
       },
       {
+        "key": "showAlerts",
+        "title": "显示异动板块与监控",
+        "description": "控制是否在侧边栏展示异动板块、单股预警规则设置与角标，以及是否在盘中记录新异动。关闭后保留已有规则与记录，重新开启时恢复。",
+        "type": "boolean",
+        "default": true
+      },
+      {
         "key": "refreshIntervalMs",
         "title": "行情刷新间隔（毫秒）",
         "description": "交易时段自动轮询行情的间隔时间（2000–60000ms）。",

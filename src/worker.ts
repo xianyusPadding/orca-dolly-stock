@@ -2,7 +2,7 @@ import type { Disposable, JsonValue, OrcaWorkerApi } from 'orca/worker'
 import './protocol'
 import { AlertEngine, type PersistedCooldownState } from './alerts'
 import { DEFAULT_LEEKFUND_SETTINGS_PATH, loadLeekFundConfig, normalizeStockCode } from './leekfund'
-import { fetchIntraday, fetchQuotes, isTradingTime, type FetchLike } from './market'
+import { fetchIntraday, fetchQuotes, isTradingTime, searchStocks, type FetchLike } from './market'
 import { BUILTIN_THEMES, buildSeedThemeAssignments, computeThemeStats } from './themes'
 import type {
   AlertRecord,
@@ -50,6 +50,7 @@ const STATUS_BAR_SLOTS = ['sb-0', 'sb-1', 'sb-2', 'sb-3', 'sb-4'] as const
 
 const DEFAULT_SETTINGS: PluginSettings = {
   showStatusBar: true,
+  showAlerts: true,
   refreshIntervalMs: 3000,
   colorMode: 'stealth',
   stealthColor: '#464646',
@@ -105,11 +106,14 @@ function parseSettings(raw: Record<string, JsonValue> | undefined): PluginSettin
       : DEFAULT_SETTINGS.alertCooldownMin
   const showStatusBar =
     typeof s.showStatusBar === 'boolean' ? s.showStatusBar : DEFAULT_SETTINGS.showStatusBar
+  const showAlerts =
+    typeof s.showAlerts === 'boolean' ? s.showAlerts : DEFAULT_SETTINGS.showAlerts
   const onlyTradingHours =
     typeof s.onlyTradingHours === 'boolean' ? s.onlyTradingHours : DEFAULT_SETTINGS.onlyTradingHours
 
   return {
     showStatusBar,
+    showAlerts,
     refreshIntervalMs,
     colorMode,
     stealthColor,
@@ -230,6 +234,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     settings = { ...settings, showStatusBar: visible }
     await orca.settings.set('showStatusBar', visible)
+    await updateStatusBar()
+    postStateChanged()
+  }
+
+  async function setShowAlerts(visible: boolean): Promise<void> {
+    settings = { ...settings, showAlerts: visible }
+    await orca.settings.set('showAlerts', visible)
     await updateStatusBar()
     postStateChanged()
   }
@@ -453,14 +464,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
 
     const modeLabel = mode === 'stealth' ? '摸鱼' : mode === 'standard' ? '红绿' : '极简'
-    const alertBadge = alerts.length > 0 ? `·${alerts.length}` : ''
+    const alertBadge = settings.showAlerts && alerts.length > 0 ? `·${alerts.length}` : ''
+    const statusTooltip = settings.showAlerts
+      ? `多莉看盘（${modeLabel}模式）\n自选 ${watchlist.length} 只 | 今日异动 ${alerts.length} 条\n点击在侧边栏打开快捷操作悬浮窗`
+      : `多莉看盘（${modeLabel}模式）\n自选 ${watchlist.length} 只\n点击在侧边栏打开快捷操作悬浮窗`
     calls.push(
       orca.host.call('statusBar.update', {
         id: 'sb-status',
         icon: 'activity',
         text: `${modeLabel}${alertBadge}`,
         tone: 'neutral',
-        tooltip: `多莉看盘（${modeLabel}模式）\n自选 ${watchlist.length} 只 | 今日异动 ${alerts.length} 条\n点击在侧边栏打开快捷操作悬浮窗`,
+        tooltip: statusTooltip,
         visible: true
       })
     )
@@ -503,20 +517,22 @@ export default function activate(orca: OrcaWorkerApi): void {
           await saveStorage(STORAGE_KEYS.stockThemes, stockThemes)
         }
 
-        // 评估盘中异动记录（仅面板内静默记录，不弹系统通知；冷启动或非交易时段不误报）
-        const allowAlerts = forceAlertCheck || !settings.onlyTradingHours || trading
-        const triggered = alertEngine.evaluate(quotes, settings, alertRules, {
-          nowMs: now.getTime(),
-          allowAlerts
-        })
+        // 评估盘中异动记录（仅面板内静默记录，不弹系统通知；冷启动、非交易时段或关闭异动时不触发）
+        if (settings.showAlerts) {
+          const allowAlerts = forceAlertCheck || !settings.onlyTradingHours || trading
+          const triggered = alertEngine.evaluate(quotes, settings, alertRules, {
+            nowMs: now.getTime(),
+            allowAlerts
+          })
 
-        if (triggered.length > 0) {
-          alerts = [...triggered, ...alerts].slice(0, MAX_ALERT_LOGS)
-          await Promise.all([
-            saveStorage(STORAGE_KEYS.alerts, alerts),
-            saveStorage(STORAGE_KEYS.alertCooldowns, alertEngine.exportCooldownState(now.getTime()))
-          ])
-          orca.panels.post('alerts.triggered', { alerts: triggered })
+          if (triggered.length > 0) {
+            alerts = [...triggered, ...alerts].slice(0, MAX_ALERT_LOGS)
+            await Promise.all([
+              saveStorage(STORAGE_KEYS.alerts, alerts),
+              saveStorage(STORAGE_KEYS.alertCooldowns, alertEngine.exportCooldownState(now.getTime()))
+            ])
+            orca.panels.post('alerts.triggered', { alerts: triggered })
+          }
         }
 
         const latestQuotes = orderedQuotes()
@@ -738,11 +754,52 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   disposables.push(
-    orca.panels.handle('stock.add', async (input) => {
+    orca.panels.handle('stock.search', async (input, { signal }) => {
       await readyPromise
-      const code = normalizeStockCode(input?.code ?? '')
+      const query = typeof input?.query === 'string' ? input.query.trim() : ''
+      const rawLimit = typeof input?.limit === 'number' && Number.isFinite(input.limit) ? Math.round(input.limit) : 10
+      const limit = Math.max(1, Math.min(30, rawLimit))
+      if (!query) {
+        return { query: '', source: 'none' as const, items: [] }
+      }
+      const res = await searchStocks(query, limit, getFetcher(), signal)
+      const watchlistSet = new Set(watchlist)
+      return {
+        query: res.query,
+        source: res.source,
+        items: res.items.map((item) => ({
+          ...item,
+          inWatchlist: watchlistSet.has(item.code)
+        })),
+        ...(res.error ? { error: res.error } : {})
+      }
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('stock.add', async (input, { signal }) => {
+      await readyPromise
+      const raw = typeof input?.code === 'string' ? input.code.trim() : ''
+      if (!raw) {
+        return { ok: false, error: '请输入股票代码或名称（如 600519、茅台）', snapshot: buildSnapshot() }
+      }
+      let code = normalizeStockCode(raw)
+      let matchedName: string | undefined
       if (!code) {
-        return { ok: false, error: '无效代码，请输入如 sh688183、sz300454 或 6 位代码', snapshot: buildSnapshot() }
+        const searchRes = await searchStocks(raw, 8, getFetcher(), signal)
+        if (searchRes.items.length > 0) {
+          const exact = searchRes.items.find((item) => item.name.toLowerCase() === raw.toLowerCase())
+          const picked = exact ?? searchRes.items[0]
+          code = picked.code
+          matchedName = picked.name
+        }
+      }
+      if (!code) {
+        return {
+          ok: false,
+          error: '未找到匹配的股票，请输入代码（如 sh688183、300454）或名称',
+          snapshot: buildSnapshot()
+        }
       }
       if (!watchlist.includes(code)) {
         watchlist = [code, ...watchlist]
@@ -750,7 +807,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         await refreshQuotes(false)
         postStateChanged()
       }
-      return { ok: true, code, snapshot: buildSnapshot() }
+      const quoteName = quotesMap.get(code)?.name
+      const finalName = matchedName ?? quoteName
+      return {
+        ok: true,
+        code,
+        ...(finalName ? { matchedName: finalName } : {}),
+        snapshot: buildSnapshot()
+      }
     })
   )
 
@@ -932,6 +996,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       const showStatusBar = Boolean(input?.showStatusBar)
       await setShowStatusBar(showStatusBar)
       return { ok: true, showStatusBar, snapshot: buildSnapshot() }
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('settings.setShowAlerts', async (input) => {
+      await readyPromise
+      const showAlerts = Boolean(input?.showAlerts)
+      await setShowAlerts(showAlerts)
+      return { ok: true, showAlerts, snapshot: buildSnapshot() }
     })
   )
 
