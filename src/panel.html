@@ -9,12 +9,15 @@
         --bg: var(--orca-bg, #14161a);
         --bg-elevated: var(--orca-surface, #1c1f26);
         --bg-hover: rgba(255, 255, 255, 0.06);
-        --bg-active: rgba(255, 255, 255, 0.11);
-        --border: var(--orca-border, rgba(255, 255, 255, 0.09));
-        --border-active: rgba(255, 255, 255, 0.24);
+        --bg-active: rgba(255, 255, 255, 0.09);
+        --border: var(--orca-border, rgba(255, 255, 255, 0.1));
+        --border-hover: rgba(255, 255, 255, 0.18);
+        --border-active: rgba(255, 255, 255, 0.2);
         --fg: var(--orca-fg, #d4d8e0);
         --fg-muted: var(--orca-fg-muted, #8b92a0);
         --accent: var(--orca-accent, #5b8ff9);
+        --switch-track-off: rgba(255, 255, 255, 0.18);
+        --switch-track-on: var(--accent);
         --stealth-fg: var(--orca-fg, #cfd4dc);
         --stealth-metric: #b6bcc8;
         --stealth-muted: #8b92a0;
@@ -28,12 +31,15 @@
       [data-theme="light"] {
         --bg: var(--orca-bg, #f7f8fa);
         --bg-elevated: var(--orca-surface, #ffffff);
-        --bg-hover: rgba(0, 0, 0, 0.045);
-        --bg-active: rgba(0, 0, 0, 0.08);
+        --bg-hover: rgba(0, 0, 0, 0.035);
+        --bg-active: rgba(0, 0, 0, 0.055);
         --border: var(--orca-border, rgba(0, 0, 0, 0.1));
-        --border-active: rgba(0, 0, 0, 0.26);
+        --border-hover: rgba(0, 0, 0, 0.16);
+        --border-active: rgba(0, 0, 0, 0.16);
         --fg: var(--orca-fg, #1f2329);
         --fg-muted: var(--orca-fg-muted, #646a73);
+        --switch-track-off: rgba(0, 0, 0, 0.16);
+        --switch-track-on: var(--accent);
         --stealth-fg: #3f444d;
         --stealth-metric: #525864;
         --stealth-muted: #737a86;
@@ -46,6 +52,7 @@
         --up-color: var(--stealth-metric, #b6bcc8);
         --down-color: var(--stealth-metric, #b6bcc8);
         --flat-color: var(--stealth-muted, #8b92a0);
+        --switch-track-on: rgba(180, 188, 200, 0.65);
       }
 
       [data-theme="light"] body[data-mode="stealth"] {
@@ -54,6 +61,7 @@
         --up-color: var(--stealth-metric, #525864);
         --down-color: var(--stealth-metric, #525864);
         --flat-color: var(--stealth-muted, #737a86);
+        --switch-track-on: rgba(82, 88, 100, 0.72);
       }
 
       /* 极简隐蔽模式：进一步降低存在感 */
@@ -63,6 +71,11 @@
         --flat-color: #555b66;
         --fg: #707782;
         --fg-muted: #505660;
+        --switch-track-on: rgba(180, 188, 200, 0.65);
+      }
+
+      [data-theme="light"] body[data-mode="minimal"] {
+        --switch-track-on: rgba(82, 88, 100, 0.72);
       }
 
       * {
@@ -108,12 +121,33 @@
       }
 
       .toolbar-actions {
+        justify-content: space-between;
+        flex-wrap: nowrap;
+        gap: 4px;
+      }
+
+      .toolbar-actions-left {
+        display: flex;
+        align-items: center;
         flex-wrap: wrap;
         gap: 4px;
+        min-width: 0;
       }
 
       .toolbar-actions .icon-btn {
         padding: 0 6px;
+      }
+
+      .toolbar-actions .icon-btn.icon-btn-square {
+        padding: 0;
+      }
+
+      .toolbar-settings-anchor {
+        position: relative;
+        flex-shrink: 0;
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
       }
 
       .search-input {
@@ -163,17 +197,19 @@
         background: var(--bg-elevated);
         color: var(--fg);
         font-size: 11px;
+        font-family: inherit;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 3px;
         white-space: nowrap;
+        transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
       }
 
       .icon-btn:hover {
         background: var(--bg-hover);
-        border-color: var(--border-active);
+        border-color: var(--border-hover);
       }
 
       .icon-btn.active {
@@ -185,21 +221,171 @@
 
       .icon-btn.active:hover {
         background: var(--bg-active);
-        border-color: var(--border-active);
+        border-color: var(--border-hover);
         color: var(--fg);
       }
 
-      .icon-btn.toggle-off {
-        background: transparent;
+      .icon-btn:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+
+      .icon-btn-square {
+        width: 24px;
+        padding: 0;
+        flex-shrink: 0;
+      }
+
+      .icon-btn-square svg {
+        width: 14px;
+        height: 14px;
+        display: block;
+      }
+
+      /* 工具栏右侧设置悬浮窗 */
+      .settings-popover {
+        display: none;
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        width: 224px;
+        max-width: calc(100vw - 16px);
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--bg-elevated);
+        color: var(--fg);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+        z-index: 60;
+      }
+
+      [data-theme="light"] .settings-popover {
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+      }
+
+      .settings-popover.open {
+        display: flex;
+      }
+
+      .settings-popover-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 2px;
+      }
+
+      .settings-popover-title {
+        font-size: 11px;
+        font-weight: 600;
         color: var(--fg-muted);
-        border-color: var(--border);
-        opacity: 0.72;
       }
 
-      .icon-btn.toggle-off:hover {
-        background: var(--bg-hover);
+      .settings-toggle-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .settings-toggle-row {
+        width: 100%;
+        min-height: 36px;
+        padding: 6px 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--bg-elevated);
         color: var(--fg);
-        opacity: 1;
+        font-size: 11px;
+        font-family: inherit;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        text-align: left;
+        transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+      }
+
+      .settings-toggle-row:hover {
+        background: var(--bg-hover);
+        border-color: var(--border-hover);
+      }
+
+      .settings-toggle-row:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+
+      .settings-toggle-text {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .settings-toggle-label {
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--fg);
+        line-height: 1.3;
+      }
+
+      .settings-toggle-desc {
+        font-size: 10px;
+        color: var(--fg-muted);
+        line-height: 1.25;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .settings-popover-footer {
+        padding-top: 6px;
+        border-top: 1px solid var(--border);
+        display: flex;
+      }
+
+      .settings-footer-btn {
+        width: 100%;
+        justify-content: space-between;
+        padding: 0 8px;
+      }
+
+      .switch-track,
+      .sb-switch-track {
+        position: relative;
+        display: inline-block;
+        width: 28px;
+        height: 16px;
+        border-radius: 999px;
+        background: var(--switch-track-off);
+        transition: background 0.16s ease;
+        flex-shrink: 0;
+      }
+
+      .checked .switch-track,
+      .sb-switch-btn.checked .sb-switch-track {
+        background: var(--switch-track-on);
+      }
+
+      .switch-thumb,
+      .sb-switch-thumb {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #ffffff;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+        transition: transform 0.16s ease;
+      }
+
+      .checked .switch-thumb,
+      .sb-switch-btn.checked .sb-switch-thumb {
+        transform: translateX(12px);
       }
 
       .hidden {
@@ -884,66 +1070,29 @@
       .sb-switch-btn {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
         height: 24px;
         padding: 0 7px;
         border: 1px solid var(--border);
-        border-radius: 12px;
-        background: var(--bg);
-        color: var(--fg-muted);
+        border-radius: 4px;
+        background: var(--bg-elevated);
+        color: var(--fg);
         font-size: 11px;
+        font-family: inherit;
         cursor: pointer;
-        transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+        white-space: nowrap;
+        transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
       }
 
       .sb-switch-btn:hover {
         background: var(--bg-hover);
+        border-color: var(--border-hover);
         color: var(--fg);
       }
 
-      .sb-switch-btn.checked {
-        color: var(--fg);
-      }
-
-      .sb-switch-track {
-        position: relative;
-        display: inline-block;
-        width: 26px;
-        height: 14px;
-        border-radius: 999px;
-        background: rgba(128, 128, 128, 0.35);
-        transition: background 0.16s ease;
-        flex-shrink: 0;
-      }
-
-      .sb-switch-btn.checked .sb-switch-track {
-        background: var(--accent);
-      }
-
-      body[data-mode="stealth"] .sb-switch-btn.checked .sb-switch-track,
-      body[data-mode="minimal"] .sb-switch-btn.checked .sb-switch-track {
-        background: rgba(180, 188, 200, 0.65);
-      }
-
-      [data-theme="light"] body[data-mode="stealth"] .sb-switch-btn.checked .sb-switch-track,
-      [data-theme="light"] body[data-mode="minimal"] .sb-switch-btn.checked .sb-switch-track {
-        background: rgba(82, 88, 100, 0.72);
-      }
-
-      .sb-switch-thumb {
-        position: absolute;
-        top: 2px;
-        left: 2px;
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        background: #ffffff;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-        transition: transform 0.16s ease;
-      }
-
-      .sb-switch-btn.checked .sb-switch-thumb {
-        transform: translateX(12px);
+      .sb-switch-btn:disabled {
+        opacity: 0.6;
+        cursor: default;
       }
 
       .sb-popover-section {
@@ -1089,7 +1238,7 @@
 
       .sb-row-btn:hover {
         background: var(--bg-hover);
-        border-color: var(--border-active);
+        border-color: var(--border-hover);
         color: var(--fg);
       }
 
@@ -1102,7 +1251,7 @@
 
       .sb-row-btn.active:hover {
         background: var(--bg-active);
-        border-color: var(--border-active);
+        border-color: var(--border-hover);
         color: var(--fg);
       }
 
@@ -1236,12 +1385,85 @@
           </select>
         </div>
         <div class="toolbar-row toolbar-actions">
-          <button id="btn-mode" class="icon-btn" title="切换配色模式：摸鱼深灰 / 标准红绿 / 极简隐蔽">摸鱼</button>
-          <button id="btn-statusbar" class="icon-btn active" title="状态栏快捷操作 / 开启或隐藏状态栏展示">状态栏</button>
-          <button id="btn-alerts" class="icon-btn active" aria-pressed="true" title="开启或关闭异动板块与盘中异动监控">异动</button>
-          <button id="btn-refresh" class="icon-btn" title="立即刷新行情">刷新</button>
-          <button id="btn-import" class="icon-btn" title="重新从 VS Code LeekFund 安全导入自选">导Leek</button>
-          <button id="btn-toggle-add" class="icon-btn" title="添加自选股">+自选</button>
+          <div class="toolbar-actions-left">
+            <button id="btn-mode" class="icon-btn" title="切换配色模式：摸鱼深灰 / 标准红绿 / 极简隐蔽">摸鱼</button>
+            <button id="btn-refresh" class="icon-btn" title="立即刷新行情">刷新</button>
+            <button id="btn-import" class="icon-btn" title="重新从 VS Code LeekFund 安全导入自选">导Leek</button>
+            <button id="btn-toggle-add" class="icon-btn" title="添加自选股">+自选</button>
+          </div>
+          <div id="settings-anchor" class="toolbar-settings-anchor">
+            <button
+              type="button"
+              id="btn-settings"
+              class="icon-btn icon-btn-square"
+              title="设置"
+              aria-label="设置"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              aria-controls="settings-popover"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="3"></circle>
+                <path
+                  d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+                ></path>
+              </svg>
+            </button>
+            <div id="settings-popover" class="settings-popover" role="dialog" aria-label="显示设置">
+              <div class="settings-popover-head">
+                <span class="settings-popover-title">显示设置</span>
+              </div>
+              <div class="settings-toggle-list">
+                <button
+                  type="button"
+                  id="btn-settings-statusbar"
+                  class="settings-toggle-row checked"
+                  role="switch"
+                  aria-checked="true"
+                  title="开启或隐藏底部状态栏展示并持久化"
+                >
+                  <span class="settings-toggle-text">
+                    <span class="settings-toggle-label">状态栏</span>
+                    <span class="settings-toggle-desc">底部状态栏实时盯盘</span>
+                  </span>
+                  <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-settings-alerts"
+                  class="settings-toggle-row checked"
+                  role="switch"
+                  aria-checked="true"
+                  title="开启或关闭异动板块与盘中异动监控"
+                >
+                  <span class="settings-toggle-text">
+                    <span class="settings-toggle-label">异动</span>
+                    <span class="settings-toggle-desc">异动板块与盘中监控</span>
+                  </span>
+                  <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                </button>
+              </div>
+              <div class="settings-popover-footer">
+                <button
+                  type="button"
+                  id="btn-settings-manage-sb"
+                  class="icon-btn settings-footer-btn"
+                  title="拖拽排序与切换状态栏标的"
+                >
+                  <span>管理状态栏标的</span>
+                  <span aria-hidden="true">›</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1368,6 +1590,7 @@
           intraday: null,
           intradayLoading: false,
           hoverIndex: -1,
+          settingsPopoverOpen: false,
           sbPopoverOpen: false,
           sbFocusSlot: null,
           sbEditingSlot: null,
@@ -1392,8 +1615,11 @@
         const elSearch = $('search-input')
         const elSort = $('sort-select')
         const elBtnMode = $('btn-mode')
-        const elBtnStatusBar = $('btn-statusbar')
-        const elBtnAlerts = $('btn-alerts')
+        const elBtnSettings = $('btn-settings')
+        const elSettingsPopover = $('settings-popover')
+        const elBtnSettingsStatusBar = $('btn-settings-statusbar')
+        const elBtnSettingsAlerts = $('btn-settings-alerts')
+        const elBtnSettingsManageSb = $('btn-settings-manage-sb')
         const elBtnRefresh = $('btn-refresh')
         const elBtnImport = $('btn-import')
         const elBtnToggleAdd = $('btn-toggle-add')
@@ -1533,17 +1759,18 @@
           const modeMap = { stealth: '摸鱼', standard: '红绿', minimal: '极简' }
           elBtnMode.textContent = modeMap[s.colorMode] || '摸鱼'
           const showSb = s.showStatusBar !== false
-          elBtnStatusBar.textContent = showSb ? '状态栏' : '状态栏:关'
-          elBtnStatusBar.classList.toggle('active', showSb)
-          elBtnStatusBar.title = showSb
-            ? '打开状态栏快捷操作悬浮窗（开关状态栏 / 拖拽排序 / 单个切换）'
-            : '状态栏已隐藏，点击打开状态栏快捷操作悬浮窗以重新开启'
+          if (elBtnSettingsStatusBar) {
+            elBtnSettingsStatusBar.classList.toggle('checked', showSb)
+            elBtnSettingsStatusBar.setAttribute('aria-checked', String(showSb))
+            elBtnSettingsStatusBar.title = showSb
+              ? '底部状态栏已开启，点击隐藏并持久化'
+              : '底部状态栏已隐藏，点击重新开启并持久化'
+          }
           const showAlerts = s.showAlerts !== false
-          if (elBtnAlerts) {
-            elBtnAlerts.classList.toggle('active', showAlerts)
-            elBtnAlerts.classList.toggle('toggle-off', !showAlerts)
-            elBtnAlerts.setAttribute('aria-pressed', String(showAlerts))
-            elBtnAlerts.title = showAlerts
+          if (elBtnSettingsAlerts) {
+            elBtnSettingsAlerts.classList.toggle('checked', showAlerts)
+            elBtnSettingsAlerts.setAttribute('aria-checked', String(showAlerts))
+            elBtnSettingsAlerts.title = showAlerts
               ? '异动监控已开启，点击关闭并隐藏所有异动板块'
               : '异动监控已关闭，点击重新开启异动板块'
           }
@@ -1555,6 +1782,30 @@
             elDetailAlertSection.classList.toggle('hidden', !showAlerts)
             elDetailAlertSection.style.display = showAlerts ? '' : 'none'
           }
+        }
+
+        function renderSettingsPopover() {
+          if (elSettingsPopover) {
+            elSettingsPopover.classList.toggle('open', state.settingsPopoverOpen)
+          }
+          if (elBtnSettings) {
+            elBtnSettings.classList.toggle('active', state.settingsPopoverOpen)
+            elBtnSettings.setAttribute('aria-expanded', String(state.settingsPopoverOpen))
+          }
+        }
+
+        function setSettingsPopover(open) {
+          const nextOpen = Boolean(open)
+          if (nextOpen) {
+            if (state.sbPopoverOpen) {
+              setStatusBarPopover(false)
+            }
+            if (state.addDropdownOpen) {
+              closeAddDropdown()
+            }
+          }
+          state.settingsPopoverOpen = nextOpen
+          renderSettingsPopover()
         }
 
         function cleanupStatusBarDrag() {
@@ -1576,6 +1827,10 @@
             state.sbPickerSearch = ''
             state.sbPickerComposing = false
           } else {
+            if (state.settingsPopoverOpen) {
+              state.settingsPopoverOpen = false
+              renderSettingsPopover()
+            }
             state.sbEditingSlot = null
             state.sbPickerSearch = ''
             state.sbPickerComposing = false
@@ -2334,21 +2589,41 @@
           render()
         })
 
-        elBtnStatusBar.addEventListener('click', () => {
-          setStatusBarPopover(!state.sbPopoverOpen, null)
+        elBtnSettings.addEventListener('click', (e) => {
+          e.stopPropagation?.()
+          setSettingsPopover(!state.settingsPopoverOpen)
         })
 
-        elBtnAlerts.addEventListener('click', async () => {
+        elBtnSettingsStatusBar.addEventListener('click', async () => {
+          const showSb = state.snapshot?.settings?.showStatusBar !== false
+          const next = !showSb
+          elBtnSettingsStatusBar.disabled = true
+          try {
+            const res = await window.orca.plugin.request('settings.setShowStatusBar', { showStatusBar: next })
+            state.snapshot = res.snapshot
+            render()
+            showToast(next ? '已开启底部状态栏展示' : '已隐藏底部状态栏并持久化')
+          } finally {
+            elBtnSettingsStatusBar.disabled = false
+          }
+        })
+
+        elBtnSettingsAlerts.addEventListener('click', async () => {
           const next = !isAlertsEnabled()
-          elBtnAlerts.disabled = true
+          elBtnSettingsAlerts.disabled = true
           try {
             const res = await window.orca.plugin.request('settings.setShowAlerts', { showAlerts: next })
             state.snapshot = res.snapshot
             render()
             showToast(next ? '已开启异动板块与监控' : '已关闭异动，隐藏全部异动板块')
           } finally {
-            elBtnAlerts.disabled = false
+            elBtnSettingsAlerts.disabled = false
           }
+        })
+
+        elBtnSettingsManageSb.addEventListener('click', () => {
+          setSettingsPopover(false)
+          setStatusBarPopover(true, null)
         })
 
         elSbBackdrop.addEventListener('click', () => setStatusBarPopover(false))
@@ -2361,6 +2636,11 @@
               renderStatusBarPopover()
               return
             }
+            if (state.settingsPopoverOpen) {
+              setSettingsPopover(false)
+              elBtnSettings?.focus?.()
+              return
+            }
             if (state.sbPopoverOpen) {
               setStatusBarPopover(false)
             }
@@ -2370,10 +2650,15 @@
         elBtnSbToggleVisible.addEventListener('click', async () => {
           const showSb = state.snapshot?.settings?.showStatusBar !== false
           const next = !showSb
-          const res = await window.orca.plugin.request('settings.setShowStatusBar', { showStatusBar: next })
-          state.snapshot = res.snapshot
-          render()
-          showToast(next ? '已开启底部状态栏展示' : '已隐藏底部状态栏并持久化')
+          elBtnSbToggleVisible.disabled = true
+          try {
+            const res = await window.orca.plugin.request('settings.setShowStatusBar', { showStatusBar: next })
+            state.snapshot = res.snapshot
+            render()
+            showToast(next ? '已开启底部状态栏展示' : '已隐藏底部状态栏并持久化')
+          } finally {
+            elBtnSbToggleVisible.disabled = false
+          }
         })
 
         elBtnSbAddSlot.addEventListener('click', () => {
@@ -2991,9 +3276,15 @@
         })
 
         window.addEventListener('click', (e) => {
-          if (!state.addDropdownOpen) return
-          if (e.target && typeof e.target.closest === 'function' && !e.target.closest('#add-bar')) {
-            closeAddDropdown()
+          if (state.addDropdownOpen) {
+            if (e.target && typeof e.target.closest === 'function' && !e.target.closest('#add-bar')) {
+              closeAddDropdown()
+            }
+          }
+          if (state.settingsPopoverOpen) {
+            if (e.target && typeof e.target.closest === 'function' && !e.target.closest('#settings-anchor')) {
+              setSettingsPopover(false)
+            }
           }
         })
 

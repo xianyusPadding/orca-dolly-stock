@@ -1590,11 +1590,22 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
     assert.ok(panelScript.includes('addSearchSeq'))
     assert.ok(panelScript.includes("window.orca.plugin.request('stock.search'"))
 
-    // 5. 异动开关与隐藏逻辑
-    assert.ok(panelHtml.includes('id="btn-alerts"'))
+    // 5. 设置入口收口状态栏与异动开关，移除工具栏独立按钮并统一样式
+    assert.equal(panelHtml.includes('id="btn-statusbar"'), false, '主工具栏应移除独立状态栏按钮')
+    assert.equal(panelHtml.includes('id="btn-alerts"'), false, '主工具栏应移除独立异动按钮')
+    assert.ok(panelHtml.includes('id="btn-settings"'))
+    assert.ok(panelHtml.includes('aria-label="设置"'))
+    assert.ok(panelHtml.includes('aria-haspopup="dialog"'))
+    assert.ok(panelHtml.includes('aria-expanded="false"'))
+    assert.ok(panelHtml.includes('id="settings-popover"'))
+    assert.ok(panelHtml.includes('id="btn-settings-statusbar"'))
+    assert.ok(panelHtml.includes('id="btn-settings-alerts"'))
+    assert.ok(panelHtml.includes('id="btn-settings-manage-sb"'))
     assert.ok(panelHtml.includes('id="tab-alerts"'))
     assert.ok(panelHtml.includes('id="detail-alert-section"'))
+    assert.ok(panelScript.includes("window.orca.plugin.request('settings.setShowStatusBar'"))
     assert.ok(panelScript.includes("window.orca.plugin.request('settings.setShowAlerts'"))
+    assert.equal(panelHtml.includes('.icon-btn.toggle-off'), false, '不应残留置灰的 toggle-off 样式')
   })
 
   class MockClassList {
@@ -1752,8 +1763,12 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
       'search-input',
       'sort-select',
       'btn-mode',
-      'btn-statusbar',
-      'btn-alerts',
+      'btn-settings',
+      'settings-anchor',
+      'settings-popover',
+      'btn-settings-statusbar',
+      'btn-settings-alerts',
+      'btn-settings-manage-sb',
       'btn-refresh',
       'btn-import',
       'btn-toggle-add',
@@ -1882,9 +1897,14 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
     }
 
     const pluginEventHandlers = new Map<string, (payload: unknown) => void>()
+    const windowListeners = new Map<string, SandboxListener[]>()
     const mockWindow: Record<string, unknown> = {
       devicePixelRatio: 1,
-      addEventListener: () => {},
+      addEventListener: (type: string, fn: SandboxListener) => {
+        const list = windowListeners.get(type) ?? []
+        list.push(fn)
+        windowListeners.set(type, list)
+      },
       orca: {
         on: () => {},
         plugin: {
@@ -1902,6 +1922,13 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
             return { ok: true, snapshot: structuredClone(initialSnapshot) }
           }
         }
+      }
+    }
+
+    const dispatchWindow = (type: string, ev: Record<string, unknown> = {}) => {
+      const list = windowListeners.get(type) ?? []
+      for (const fn of list) {
+        fn({ stopPropagation: () => {}, preventDefault: () => {}, ...ev })
       }
     }
 
@@ -1932,6 +1959,7 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
       elContent,
       elSbCurrentList,
       pluginEventHandlers,
+      dispatchWindow,
       getMountedPickerSearch: () => mountedPickerSearch,
       getMountedPickerOptions: () => mountedPickerOptions,
       getMountedSbItems: () => mountedSbItems,
@@ -2503,7 +2531,7 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
     assert.equal(elAddBar.classList.contains('open'), false)
   })
 
-  test('沙箱 DOM 回归：异动开关关闭时隐藏异动 Tab（并自动切回全部 Tab）、隐藏列表角标与详情抽屉预警区，重新开启后完整恢复', async () => {
+  test('沙箱 DOM 回归：右侧设置浮窗展开/关闭（按钮、点外部、ESC）、状态栏与异动开关联动及关闭异动隐藏全部异动板块', async () => {
     const initialSnapshot = {
       watchlist: ['sh688183', 'sz300454'],
       statusBarCodes: ['sh688183'],
@@ -2563,7 +2591,7 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
           triggeredAt: Date.parse('2026-12-22T02:05:00Z')
         }
       ],
-      settings: { ...BASE_SETTINGS, showAlerts: true },
+      settings: { ...BASE_SETTINGS, showStatusBar: true, showAlerts: true },
       lastUpdatedAt: Date.now(),
       isTradingHours: true,
       source: 'tencent',
@@ -2575,6 +2603,14 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
 
     const sandbox = await mountPanelSandbox(initialSnapshot, async (method, input) => {
       rpcCalls.push({ method, input: structuredClone(input) })
+      if (method === 'settings.setShowStatusBar') {
+        const showStatusBar = Boolean((input as { showStatusBar?: boolean })?.showStatusBar)
+        currentSnap = {
+          ...currentSnap,
+          settings: { ...currentSnap.settings, showStatusBar }
+        }
+        return { ok: true, showStatusBar, snapshot: structuredClone(currentSnap) }
+      }
       if (method === 'settings.setShowAlerts') {
         const showAlerts = Boolean((input as { showAlerts?: boolean })?.showAlerts)
         currentSnap = {
@@ -2586,20 +2622,97 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
       return undefined
     })
 
-    const { getOrCreate, tabAllBtn, tabAlertsBtn, elContent, pluginEventHandlers } = sandbox
-    const btnAlerts = getOrCreate('btn-alerts')
+    const { getOrCreate, tabAllBtn, tabAlertsBtn, elContent, pluginEventHandlers, dispatchWindow, mockDoc } = sandbox
+    const btnSettings = getOrCreate('btn-settings')
+    const settingsPopover = getOrCreate('settings-popover')
+    const btnSettingsStatusBar = getOrCreate('btn-settings-statusbar')
+    const btnSettingsAlerts = getOrCreate('btn-settings-alerts')
+    const btnSettingsManageSb = getOrCreate('btn-settings-manage-sb')
+    const sbPopover = getOrCreate('sb-popover')
+    const btnSbToggleVisible = getOrCreate('btn-sb-toggle-visible')
     const detailAlertSection = getOrCreate('detail-alert-section')
     const elToast = getOrCreate('toast')
 
-    // 1. 初始开启状态：开关高亮、异动 Tab 可见、列表中显示单股预警角标 🔔、详情抽屉显示预警设置区
-    assert.equal(btnAlerts.classList.contains('active'), true)
-    assert.equal(btnAlerts.classList.contains('toggle-off'), false)
-    assert.equal(btnAlerts.getAttribute('aria-pressed'), 'true')
+    // 1. 初始状态：设置浮窗收起，状态栏与异动开关均为开启态且样式状态一致
+    assert.equal(settingsPopover.classList.contains('open'), false)
+    assert.equal(btnSettings.classList.contains('active'), false)
+    assert.equal(btnSettingsStatusBar.classList.contains('checked'), true)
+    assert.equal(btnSettingsStatusBar.getAttribute('aria-checked'), 'true')
+    assert.equal(btnSettingsAlerts.classList.contains('checked'), true)
+    assert.equal(btnSettingsAlerts.getAttribute('aria-checked'), 'true')
     assert.equal(tabAlertsBtn.classList.contains('hidden'), false)
     assert.notEqual(tabAlertsBtn.style.display, 'none')
     assert.ok(elContent.innerHTML.includes('🔔'), '开启异动时已设预警的股票应显示 🔔 角标')
 
-    // 打开深信服详情抽屉，并切到「异动」Tab
+    // 2. 点击设置 icon 展开浮窗，再次点击收起
+    btnSettings.dispatch('click')
+    assert.equal(settingsPopover.classList.contains('open'), true)
+    assert.equal(btnSettings.classList.contains('active'), true)
+    assert.equal(btnSettings.getAttribute('aria-expanded'), 'true')
+
+    btnSettings.dispatch('click')
+    assert.equal(settingsPopover.classList.contains('open'), false)
+    assert.equal(btnSettings.classList.contains('active'), false)
+    assert.equal(btnSettings.getAttribute('aria-expanded'), 'false')
+
+    // 3. 展开后点击浮窗内部不关闭，点击外部区域关闭
+    btnSettings.dispatch('click')
+    assert.equal(settingsPopover.classList.contains('open'), true)
+    dispatchWindow('click', {
+      target: { closest: (sel: string) => (sel === '#settings-anchor' ? getOrCreate('settings-anchor') : null) }
+    })
+    assert.equal(settingsPopover.classList.contains('open'), true, '点击设置浮窗内部不应关闭浮窗')
+
+    dispatchWindow('click', {
+      target: { closest: () => null }
+    })
+    assert.equal(settingsPopover.classList.contains('open'), false, '点击浮窗外部应关闭设置浮窗')
+    assert.equal(btnSettings.getAttribute('aria-expanded'), 'false')
+
+    // 4. 展开后按 ESC 关闭浮窗并恢复焦点到设置按钮
+    btnSettings.dispatch('click')
+    assert.equal(settingsPopover.classList.contains('open'), true)
+    dispatchWindow('keydown', { key: 'Escape' })
+    assert.equal(settingsPopover.classList.contains('open'), false, '按 ESC 应关闭设置浮窗')
+    assert.equal(mockDoc.activeElement, btnSettings, '按 ESC 关闭设置浮窗后焦点应回到设置按钮')
+
+    // 5. 在设置浮窗内切换「状态栏」开关：调用 settings.setShowStatusBar 并与状态栏悬浮窗开关同步
+    btnSettings.dispatch('click')
+    btnSettingsStatusBar.dispatch('click')
+    await new Promise((r) => setTimeout(r, 15))
+
+    const sbCalls = rpcCalls.filter((c) => c.method === 'settings.setShowStatusBar')
+    assert.equal(sbCalls.length, 1)
+    assert.deepEqual(sbCalls[0].input, { showStatusBar: false })
+    assert.equal(btnSettingsStatusBar.classList.contains('checked'), false)
+    assert.equal(btnSettingsStatusBar.getAttribute('aria-checked'), 'false')
+    assert.ok(elToast.textContent.includes('隐藏底部状态栏'))
+
+    // 点击「管理状态栏标的」：自动关闭设置浮窗并打开状态栏快捷操作浮窗，且开关状态一致
+    btnSettingsManageSb.dispatch('click')
+    assert.equal(settingsPopover.classList.contains('open'), false)
+    assert.equal(sbPopover.classList.contains('open'), true)
+    assert.equal(btnSbToggleVisible.classList.contains('checked'), false)
+    assert.equal(btnSbToggleVisible.getAttribute('aria-checked'), 'false')
+
+    // 在状态栏快捷浮窗重新开启状态栏，设置浮窗内的开关也同步恢复
+    btnSbToggleVisible.dispatch('click')
+    await new Promise((r) => setTimeout(r, 15))
+    assert.equal(btnSettingsStatusBar.classList.contains('checked'), true)
+    assert.equal(btnSettingsStatusBar.getAttribute('aria-checked'), 'true')
+
+    // 再次打开设置浮窗会自动关闭状态栏快捷浮窗，避免重叠
+    btnSettings.dispatch('click')
+    assert.equal(settingsPopover.classList.contains('open'), true)
+    assert.equal(sbPopover.classList.contains('open'), false)
+
+    // 收到状态栏点击事件 statusbar.popover 时也会自动关闭设置浮窗
+    pluginEventHandlers.get('statusbar.popover')?.({ open: true, sourceSlot: 0 })
+    assert.equal(settingsPopover.classList.contains('open'), false)
+    assert.equal(sbPopover.classList.contains('open'), true)
+    pluginEventHandlers.get('statusbar.popover')?.({ open: false, sourceSlot: null })
+
+    // 6. 打开深信服详情抽屉并切到「异动」Tab，然后在设置浮窗内关闭「异动」开关
     const stockRowSz = new MockElement()
     stockRowSz.setAttribute('data-code', 'sz300454')
     elContent.dispatch('click', { target: { closest: () => stockRowSz } })
@@ -2610,18 +2723,17 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
     assert.equal(tabAlertsBtn.classList.contains('active'), true)
     assert.ok(elContent.innerHTML.includes('今日异动共 1 条'))
 
-    // 2. 在「异动」Tab 下点击顶部「异动」开关关闭
-    btnAlerts.dispatch('click')
+    btnSettings.dispatch('click')
+    btnSettingsAlerts.dispatch('click')
     await new Promise((r) => setTimeout(r, 15))
 
     const toggleCalls = rpcCalls.filter((c) => c.method === 'settings.setShowAlerts')
     assert.equal(toggleCalls.length, 1)
     assert.deepEqual(toggleCalls[0].input, { showAlerts: false })
 
-    // 校验开关置灰、异动 Tab 隐藏、自动切回「全部」Tab、角标隐藏、详情抽屉预警区隐藏
-    assert.equal(btnAlerts.classList.contains('active'), false)
-    assert.equal(btnAlerts.classList.contains('toggle-off'), true)
-    assert.equal(btnAlerts.getAttribute('aria-pressed'), 'false')
+    // 校验异动开关关闭、异动 Tab 隐藏、自动切回「全部」Tab、角标隐藏、详情抽屉预警区隐藏
+    assert.equal(btnSettingsAlerts.classList.contains('checked'), false)
+    assert.equal(btnSettingsAlerts.getAttribute('aria-checked'), 'false')
     assert.equal(tabAlertsBtn.classList.contains('hidden'), true)
     assert.equal(tabAlertsBtn.style.display, 'none')
     assert.equal(tabAlertsBtn.classList.contains('active'), false)
@@ -2638,32 +2750,35 @@ describe('面板 IME 拼音输入与局部增量更新回归', () => {
     assert.equal(tabAllBtn.classList.contains('active'), true)
     assert.equal(tabAlertsBtn.classList.contains('active'), false)
 
-    // 3. 再次点击「异动」开关重新开启：完整恢复显示与交互
-    btnAlerts.dispatch('click')
+    // 7. 再次在设置浮窗内开启「异动」开关：完整恢复显示与交互
+    btnSettingsAlerts.dispatch('click')
     await new Promise((r) => setTimeout(r, 15))
 
     const toggleCalls2 = rpcCalls.filter((c) => c.method === 'settings.setShowAlerts')
     assert.equal(toggleCalls2.length, 2)
     assert.deepEqual(toggleCalls2[1].input, { showAlerts: true })
 
-    assert.equal(btnAlerts.classList.contains('active'), true)
-    assert.equal(btnAlerts.classList.contains('toggle-off'), false)
-    assert.equal(btnAlerts.getAttribute('aria-pressed'), 'true')
+    assert.equal(btnSettingsAlerts.classList.contains('checked'), true)
+    assert.equal(btnSettingsAlerts.getAttribute('aria-checked'), 'true')
     assert.equal(tabAlertsBtn.classList.contains('hidden'), false)
     assert.equal(tabAlertsBtn.style.display, '')
     assert.equal(detailAlertSection.classList.contains('hidden'), false)
     assert.equal(detailAlertSection.style.display, '')
     assert.ok(elContent.innerHTML.includes('🔔'), '重新开启异动后应恢复显示 🔔 角标')
 
-    // 重新开启后可正常切回异动 Tab 查看保留的历史异动
     tabAlertsBtn.dispatch('click')
     assert.equal(tabAlertsBtn.classList.contains('active'), true)
     assert.ok(elContent.innerHTML.includes('今日异动共 1 条'))
 
-    // 4. 模拟通过 Orca 设置面板修改 showAlerts: false 推送 state.changed：同样实时同步并切回全部 Tab
+    // 8. 模拟外部 state.changed 同步 showStatusBar: false 与 showAlerts: false
     const externalOffSnap = structuredClone(currentSnap)
+    externalOffSnap.settings.showStatusBar = false
     externalOffSnap.settings.showAlerts = false
     pluginEventHandlers.get('state.changed')?.({ snapshot: externalOffSnap })
+    assert.equal(btnSettingsStatusBar.classList.contains('checked'), false)
+    assert.equal(btnSettingsStatusBar.getAttribute('aria-checked'), 'false')
+    assert.equal(btnSettingsAlerts.classList.contains('checked'), false)
+    assert.equal(btnSettingsAlerts.getAttribute('aria-checked'), 'false')
     assert.equal(tabAlertsBtn.classList.contains('hidden'), true)
     assert.equal(tabAllBtn.classList.contains('active'), true)
     assert.equal(detailAlertSection.classList.contains('hidden'), true)
