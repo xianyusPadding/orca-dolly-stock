@@ -29,7 +29,7 @@
     }
   ],
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.276"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -224,6 +224,15 @@
         "description": "开启后，非 A 股交易时段自动暂停高频轮询，仅在启动或手动刷新时拉取收盘快照。",
         "type": "boolean",
         "default": true
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "dolly-stock",
+        "command": "node",
+        "args": [
+          "./src/mcp-server.mjs"
+        ]
       }
     ]
   }

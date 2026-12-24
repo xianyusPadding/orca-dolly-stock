@@ -1,6 +1,13 @@
 import type { Disposable, JsonValue, OrcaWorkerApi } from 'orca/worker'
 import './protocol'
 import { AlertEngine, type PersistedCooldownState } from './alerts'
+import {
+  resolveDefaultBridgeDir,
+  startLocalBridgeServer,
+  writeSnapshotFile,
+  type BridgeInfo,
+  type LocalBridgeController
+} from './bridge'
 import { DEFAULT_LEEKFUND_SETTINGS_PATH, loadLeekFundConfig, normalizeStockCode } from './leekfund'
 import { fetchIntraday, fetchQuotes, isTradingTime, searchStocks, type FetchLike } from './market'
 import { BUILTIN_THEMES, buildSeedThemeAssignments, computeThemeStats } from './themes'
@@ -65,6 +72,12 @@ export interface WorkerTestHooks {
   leekFundPath?: string
   now?: () => Date
   disablePolling?: boolean
+  /** 覆盖快照与桥接目录（传 null 可显式禁用本地快照与桥接服务） */
+  bridgeDir?: string | null
+  /** 禁用本地 HTTP 桥接服务（仍可按 bridgeDir 写入 snapshot.json） */
+  disableBridgeServer?: boolean
+  /** 本地桥接监听就绪回调，便于测试同步等待 */
+  onBridgeReady?: (info: BridgeInfo) => void
 }
 
 let testHooks: WorkerTestHooks = {}
@@ -181,6 +194,20 @@ export default function activate(orca: OrcaWorkerApi): void {
   const getNow = (): Date => (testHooks.now ? testHooks.now() : new Date())
   const getFetcher = (): FetchLike => testHooks.fetcher ?? (fetch as unknown as FetchLike)
 
+  const effectiveBridgeDir: string | null = (() => {
+    if (testHooks.bridgeDir !== undefined) {
+      return testHooks.bridgeDir
+    }
+    const envDir = process.env.DOLLY_STOCK_BRIDGE_DIR?.trim()
+    if (envDir) {
+      return envDir
+    }
+    if (Object.keys(testHooks).length > 0 || Boolean(process.env.NODE_TEST_CONTEXT)) {
+      return null
+    }
+    return resolveDefaultBridgeDir()
+  })()
+
   function orderedQuotes(): StockQuote[] {
     const list: StockQuote[] = []
     for (const code of watchlist) {
@@ -209,9 +236,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
+  function syncSnapshotFile(): void {
+    if (disposed || !effectiveBridgeDir) return
+    writeSnapshotFile(effectiveBridgeDir, buildSnapshot(), getNow(), (msg) => orca.log(msg))
+  }
+
   function postStateChanged(): void {
     if (disposed) return
-    orca.panels.post('state.changed', { snapshot: buildSnapshot() })
+    const snapshot = buildSnapshot()
+    orca.panels.post('state.changed', { snapshot })
+    if (effectiveBridgeDir) {
+      writeSnapshotFile(effectiveBridgeDir, snapshot, getNow(), (msg) => orca.log(msg))
+    }
   }
 
   async function saveStorage(key: string, value: unknown): Promise<void> {
@@ -493,6 +529,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         lastUpdatedAt = now.getTime()
         lastSource = 'none'
         await updateStatusBar()
+        syncSnapshotFile()
         return
       }
 
@@ -546,6 +583,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           lastError: null
         })
         await updateStatusBar()
+        syncSnapshotFile()
       } catch (err) {
         lastError = err instanceof Error ? err.message : '拉取行情失败'
         orca.log(`行情刷新失败: ${lastError}`)
@@ -558,6 +596,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           source: lastSource,
           lastError
         })
+        syncSnapshotFile()
       }
     })().finally(() => {
       refreshPromise = null
@@ -712,6 +751,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
 
     await refreshQuotes(false)
+    syncSnapshotFile()
     scheduleNextPoll()
   }
 
@@ -734,138 +774,261 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   )
 
-  // 注册 Panel RPC Handlers
-  disposables.push(
-    orca.panels.handle('stock.getSnapshot', async () => {
-      await readyPromise
-      if (quotesMap.size === 0 && watchlist.length > 0) {
-        await refreshQuotes(false)
-      }
-      return buildSnapshot()
-    })
-  )
-
-  disposables.push(
-    orca.panels.handle('stock.refresh', async () => {
-      await readyPromise
+  // 复用业务处理函数，确保面板 RPC 与本地桥接接口完全一致
+  async function handleGetSnapshot(): Promise<BoardSnapshot> {
+    await readyPromise
+    if (quotesMap.size === 0 && watchlist.length > 0) {
       await refreshQuotes(false)
-      return buildSnapshot()
-    })
-  )
+    }
+    return buildSnapshot()
+  }
 
-  disposables.push(
-    orca.panels.handle('stock.search', async (input, { signal }) => {
-      await readyPromise
-      const query = typeof input?.query === 'string' ? input.query.trim() : ''
-      const rawLimit = typeof input?.limit === 'number' && Number.isFinite(input.limit) ? Math.round(input.limit) : 10
-      const limit = Math.max(1, Math.min(30, rawLimit))
-      if (!query) {
-        return { query: '', source: 'none' as const, items: [] }
-      }
-      const res = await searchStocks(query, limit, getFetcher(), signal)
-      const watchlistSet = new Set(watchlist)
-      return {
-        query: res.query,
-        source: res.source,
-        items: res.items.map((item) => ({
-          ...item,
-          inWatchlist: watchlistSet.has(item.code)
-        })),
-        ...(res.error ? { error: res.error } : {})
-      }
-    })
-  )
+  async function handleRefresh(): Promise<BoardSnapshot> {
+    await readyPromise
+    await refreshQuotes(false)
+    return buildSnapshot()
+  }
 
-  disposables.push(
-    orca.panels.handle('stock.add', async (input, { signal }) => {
-      await readyPromise
-      const raw = typeof input?.code === 'string' ? input.code.trim() : ''
-      if (!raw) {
-        return { ok: false, error: '请输入股票代码或名称（如 600519、茅台）', snapshot: buildSnapshot() }
+  async function handleSearch(
+    input: { query?: string; limit?: number } | undefined,
+    signal?: AbortSignal
+  ) {
+    await readyPromise
+    const query = typeof input?.query === 'string' ? input.query.trim() : ''
+    const rawLimit = typeof input?.limit === 'number' && Number.isFinite(input.limit) ? Math.round(input.limit) : 10
+    const limit = Math.max(1, Math.min(30, rawLimit))
+    if (!query) {
+      return { query: '', source: 'none' as const, items: [] }
+    }
+    const res = await searchStocks(query, limit, getFetcher(), signal)
+    const watchlistSet = new Set(watchlist)
+    return {
+      query: res.query,
+      source: res.source,
+      items: res.items.map((item) => ({
+        ...item,
+        inWatchlist: watchlistSet.has(item.code)
+      })),
+      ...(res.error ? { error: res.error } : {})
+    }
+  }
+
+  async function handleAddStock(
+    input: { code?: string } | undefined,
+    signal?: AbortSignal
+  ) {
+    await readyPromise
+    const raw = typeof input?.code === 'string' ? input.code.trim() : ''
+    if (!raw) {
+      return { ok: false, error: '请输入股票代码或名称（如 600519、茅台）', snapshot: buildSnapshot() }
+    }
+    let code = normalizeStockCode(raw)
+    let matchedName: string | undefined
+    if (!code) {
+      const searchRes = await searchStocks(raw, 8, getFetcher(), signal)
+      if (searchRes.items.length > 0) {
+        const exact = searchRes.items.find((item) => item.name.toLowerCase() === raw.toLowerCase())
+        const picked = exact ?? searchRes.items[0]
+        code = picked.code
+        matchedName = picked.name
       }
-      let code = normalizeStockCode(raw)
-      let matchedName: string | undefined
-      if (!code) {
-        const searchRes = await searchStocks(raw, 8, getFetcher(), signal)
-        if (searchRes.items.length > 0) {
-          const exact = searchRes.items.find((item) => item.name.toLowerCase() === raw.toLowerCase())
-          const picked = exact ?? searchRes.items[0]
-          code = picked.code
-          matchedName = picked.name
-        }
-      }
-      if (!code) {
-        return {
-          ok: false,
-          error: '未找到匹配的股票，请输入代码（如 sh688183、300454）或名称',
-          snapshot: buildSnapshot()
-        }
-      }
-      if (!watchlist.includes(code)) {
-        watchlist = [code, ...watchlist]
-        await saveStorage(STORAGE_KEYS.watchlist, watchlist)
-        await refreshQuotes(false)
-        postStateChanged()
-      }
-      const quoteName = quotesMap.get(code)?.name
-      const finalName = matchedName ?? quoteName
+    }
+    if (!code) {
       return {
-        ok: true,
-        code,
-        ...(finalName ? { matchedName: finalName } : {}),
+        ok: false,
+        error: '未找到匹配的股票，请输入代码（如 sh688183、300454）或名称',
         snapshot: buildSnapshot()
       }
-    })
-  )
-
-  disposables.push(
-    orca.panels.handle('stock.remove', async (input) => {
-      await readyPromise
-      const code = normalizeStockCode(input?.code ?? '')
-      if (!code) return { ok: false, snapshot: buildSnapshot() }
-      watchlist = watchlist.filter((c) => c !== code)
-      statusBarCodes = statusBarCodes.filter((c) => c !== code)
-      quotesMap.delete(code)
-      delete stockThemes[code]
-      delete alertRules[code]
-      await Promise.all([
-        saveStorage(STORAGE_KEYS.watchlist, watchlist),
-        saveStorage(STORAGE_KEYS.statusBarCodes, statusBarCodes),
-        saveStorage(STORAGE_KEYS.stockThemes, stockThemes),
-        saveStorage(STORAGE_KEYS.alertRules, alertRules)
-      ])
-      await updateStatusBar()
+    }
+    if (!watchlist.includes(code)) {
+      watchlist = [code, ...watchlist]
+      await saveStorage(STORAGE_KEYS.watchlist, watchlist)
+      await refreshQuotes(false)
       postStateChanged()
-      return { ok: true, snapshot: buildSnapshot() }
-    })
-  )
+    }
+    const quoteName = quotesMap.get(code)?.name
+    const finalName = matchedName ?? quoteName
+    return {
+      ok: true,
+      code,
+      ...(finalName ? { matchedName: finalName } : {}),
+      snapshot: buildSnapshot()
+    }
+  }
 
-  disposables.push(
-    orca.panels.handle('stock.toggleStatusBar', async (input) => {
-      await readyPromise
-      const code = normalizeStockCode(input?.code ?? '')
-      if (!code) return { ok: false, pinned: false, error: '无效股票代码', snapshot: buildSnapshot() }
-      if (statusBarCodes.includes(code)) {
-        statusBarCodes = statusBarCodes.filter((c) => c !== code)
-        await saveStorage(STORAGE_KEYS.statusBarCodes, statusBarCodes)
-        await updateStatusBar()
-        postStateChanged()
-        return { ok: true, pinned: false, snapshot: buildSnapshot() }
-      }
-      if (statusBarCodes.length >= 5) {
-        return {
-          ok: false,
-          pinned: false,
-          error: '状态栏最多固定 5 只股票，请先取消一只后再添加',
-          snapshot: buildSnapshot()
-        }
-      }
-      statusBarCodes = [...statusBarCodes, code]
+  async function handleRemoveStock(input: { code?: string } | undefined) {
+    await readyPromise
+    const code = normalizeStockCode(input?.code ?? '')
+    if (!code) return { ok: false, snapshot: buildSnapshot() }
+    watchlist = watchlist.filter((c) => c !== code)
+    statusBarCodes = statusBarCodes.filter((c) => c !== code)
+    quotesMap.delete(code)
+    delete stockThemes[code]
+    delete alertRules[code]
+    await Promise.all([
+      saveStorage(STORAGE_KEYS.watchlist, watchlist),
+      saveStorage(STORAGE_KEYS.statusBarCodes, statusBarCodes),
+      saveStorage(STORAGE_KEYS.stockThemes, stockThemes),
+      saveStorage(STORAGE_KEYS.alertRules, alertRules)
+    ])
+    await updateStatusBar()
+    postStateChanged()
+    return { ok: true, snapshot: buildSnapshot() }
+  }
+
+  async function handleToggleStatusBar(input: { code?: string } | undefined) {
+    await readyPromise
+    const code = normalizeStockCode(input?.code ?? '')
+    if (!code) return { ok: false, pinned: false, error: '无效股票代码', snapshot: buildSnapshot() }
+    if (statusBarCodes.includes(code)) {
+      statusBarCodes = statusBarCodes.filter((c) => c !== code)
       await saveStorage(STORAGE_KEYS.statusBarCodes, statusBarCodes)
       await updateStatusBar()
       postStateChanged()
-      return { ok: true, pinned: true, snapshot: buildSnapshot() }
-    })
+      return { ok: true, pinned: false, snapshot: buildSnapshot() }
+    }
+    if (statusBarCodes.length >= 5) {
+      return {
+        ok: false,
+        pinned: false,
+        error: '状态栏最多固定 5 只股票，请先取消一只后再添加',
+        snapshot: buildSnapshot()
+      }
+    }
+    statusBarCodes = [...statusBarCodes, code]
+    await saveStorage(STORAGE_KEYS.statusBarCodes, statusBarCodes)
+    await updateStatusBar()
+    postStateChanged()
+    return { ok: true, pinned: true, snapshot: buildSnapshot() }
+  }
+
+  async function handleSaveTheme(input: { id?: string; name?: string } | undefined) {
+    await readyPromise
+    const name = (input?.name ?? '').trim()
+    if (!name) return { ok: false, error: '题材名称不能为空', snapshot: buildSnapshot() }
+    if (input?.id) {
+      const target = themes.find((t) => t.id === input.id)
+      if (!target) return { ok: false, error: '未找到指定题材分组', snapshot: buildSnapshot() }
+      target.name = name
+      await saveStorage(STORAGE_KEYS.themes, themes)
+      postStateChanged()
+      return { ok: true, id: target.id, snapshot: buildSnapshot() }
+    }
+    const id = `custom-${Date.now().toString(36)}`
+    themes = [...themes, { id, name, builtin: false }]
+    await saveStorage(STORAGE_KEYS.themes, themes)
+    postStateChanged()
+    return { ok: true, id, snapshot: buildSnapshot() }
+  }
+
+  async function handleDeleteTheme(input: { id?: string } | undefined) {
+    await readyPromise
+    const id = input?.id
+    if (!id) return { ok: false, error: '缺少分组 ID', snapshot: buildSnapshot() }
+    themes = themes.filter((t) => t.id !== id)
+    for (const code of Object.keys(stockThemes)) {
+      stockThemes[code] = stockThemes[code].filter((tid) => tid !== id)
+      if (stockThemes[code].length === 0) delete stockThemes[code]
+    }
+    await Promise.all([
+      saveStorage(STORAGE_KEYS.themes, themes),
+      saveStorage(STORAGE_KEYS.stockThemes, stockThemes)
+    ])
+    postStateChanged()
+    return { ok: true, snapshot: buildSnapshot() }
+  }
+
+  async function handleAssignTheme(input: { code?: string; themeIds?: string[] } | undefined) {
+    await readyPromise
+    const code = normalizeStockCode(input?.code ?? '')
+    if (!code) return { ok: false, snapshot: buildSnapshot() }
+    const validIds = new Set(themes.map((t) => t.id))
+    const rawIds = Array.isArray(input?.themeIds) ? input.themeIds : []
+    const cleaned = Array.from(new Set(rawIds.filter((id): id is string => typeof id === 'string' && validIds.has(id))))
+    if (cleaned.length > 0) {
+      stockThemes[code] = cleaned
+    } else {
+      delete stockThemes[code]
+    }
+    await saveStorage(STORAGE_KEYS.stockThemes, stockThemes)
+    postStateChanged()
+    return { ok: true, snapshot: buildSnapshot() }
+  }
+
+  async function handleSwitchStatusBarSlot(input: { slotIndex?: number | null; code?: string } | undefined) {
+    await readyPromise
+    const res = await switchStatusBarSlot(input?.slotIndex, input?.code)
+    return { ...res, snapshot: buildSnapshot() }
+  }
+
+  async function handleReorderStatusBar(input: { codes?: unknown } | undefined) {
+    await readyPromise
+    const res = await reorderStatusBar(input?.codes)
+    return { ...res, snapshot: buildSnapshot() }
+  }
+
+  // 启动本地安全桥接服务（仅监听 127.0.0.1 随机空闲端口 + Bearer Token 鉴权）
+  const localBridge: LocalBridgeController | null =
+    effectiveBridgeDir && !testHooks.disableBridgeServer
+      ? startLocalBridgeServer({
+          bridgeDir: effectiveBridgeDir,
+          now: getNow,
+          log: (msg) => orca.log(msg),
+          onReady: testHooks.onBridgeReady,
+          dispatch: async (action, input, signal) => {
+            switch (action) {
+              case 'stock.getSnapshot':
+                return handleGetSnapshot()
+              case 'stock.refresh':
+                return handleRefresh()
+              case 'stock.search':
+                return handleSearch(input as { query?: string; limit?: number } | undefined, signal)
+              case 'stock.add':
+                return handleAddStock(input as { code?: string } | undefined, signal)
+              case 'stock.remove':
+                return handleRemoveStock(input as { code?: string } | undefined)
+              case 'stock.toggleStatusBar':
+                return handleToggleStatusBar(input as { code?: string } | undefined)
+              case 'statusBar.reorder':
+                return handleReorderStatusBar(input as { codes?: unknown } | undefined)
+              case 'statusBar.switchSlot':
+                return handleSwitchStatusBarSlot(
+                  input as { slotIndex?: number | null; code?: string } | undefined
+                )
+              case 'theme.save':
+                return handleSaveTheme(input as { id?: string; name?: string } | undefined)
+              case 'theme.delete':
+                return handleDeleteTheme(input as { id?: string } | undefined)
+              case 'theme.assign':
+                return handleAssignTheme(input as { code?: string; themeIds?: string[] } | undefined)
+            }
+          }
+        })
+      : null
+
+  // 注册 Panel RPC Handlers
+  disposables.push(
+    orca.panels.handle('stock.getSnapshot', async () => handleGetSnapshot())
+  )
+
+  disposables.push(
+    orca.panels.handle('stock.refresh', async () => handleRefresh())
+  )
+
+  disposables.push(
+    orca.panels.handle('stock.search', async (input, { signal }) => handleSearch(input, signal))
+  )
+
+  disposables.push(
+    orca.panels.handle('stock.add', async (input, { signal }) => handleAddStock(input, signal))
+  )
+
+  disposables.push(
+    orca.panels.handle('stock.remove', async (input) => handleRemoveStock(input))
+  )
+
+  disposables.push(
+    orca.panels.handle('stock.toggleStatusBar', async (input) => handleToggleStatusBar(input))
   )
 
   disposables.push(
@@ -885,61 +1048,15 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   disposables.push(
-    orca.panels.handle('theme.save', async (input) => {
-      await readyPromise
-      const name = (input?.name ?? '').trim()
-      if (!name) return { ok: false, error: '题材名称不能为空', snapshot: buildSnapshot() }
-      if (input?.id) {
-        const target = themes.find((t) => t.id === input.id)
-        if (!target) return { ok: false, error: '未找到指定题材分组', snapshot: buildSnapshot() }
-        target.name = name
-        await saveStorage(STORAGE_KEYS.themes, themes)
-        postStateChanged()
-        return { ok: true, id: target.id, snapshot: buildSnapshot() }
-      }
-      const id = `custom-${Date.now().toString(36)}`
-      themes = [...themes, { id, name, builtin: false }]
-      await saveStorage(STORAGE_KEYS.themes, themes)
-      postStateChanged()
-      return { ok: true, id, snapshot: buildSnapshot() }
-    })
+    orca.panels.handle('theme.save', async (input) => handleSaveTheme(input))
   )
 
   disposables.push(
-    orca.panels.handle('theme.delete', async (input) => {
-      await readyPromise
-      const id = input?.id
-      if (!id) return { ok: false, error: '缺少分组 ID', snapshot: buildSnapshot() }
-      themes = themes.filter((t) => t.id !== id)
-      for (const code of Object.keys(stockThemes)) {
-        stockThemes[code] = stockThemes[code].filter((tid) => tid !== id)
-        if (stockThemes[code].length === 0) delete stockThemes[code]
-      }
-      await Promise.all([
-        saveStorage(STORAGE_KEYS.themes, themes),
-        saveStorage(STORAGE_KEYS.stockThemes, stockThemes)
-      ])
-      postStateChanged()
-      return { ok: true, snapshot: buildSnapshot() }
-    })
+    orca.panels.handle('theme.delete', async (input) => handleDeleteTheme(input))
   )
 
   disposables.push(
-    orca.panels.handle('theme.assign', async (input) => {
-      await readyPromise
-      const code = normalizeStockCode(input?.code ?? '')
-      if (!code) return { ok: false, snapshot: buildSnapshot() }
-      const validIds = new Set(themes.map((t) => t.id))
-      const cleaned = Array.from(new Set((input?.themeIds ?? []).filter((id) => validIds.has(id))))
-      if (cleaned.length > 0) {
-        stockThemes[code] = cleaned
-      } else {
-        delete stockThemes[code]
-      }
-      await saveStorage(STORAGE_KEYS.stockThemes, stockThemes)
-      postStateChanged()
-      return { ok: true, snapshot: buildSnapshot() }
-    })
+    orca.panels.handle('theme.assign', async (input) => handleAssignTheme(input))
   )
 
   disposables.push(
@@ -1009,19 +1126,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   disposables.push(
-    orca.panels.handle('statusBar.switchSlot', async (input) => {
-      await readyPromise
-      const res = await switchStatusBarSlot(input?.slotIndex, input?.code)
-      return { ...res, snapshot: buildSnapshot() }
-    })
+    orca.panels.handle('statusBar.switchSlot', async (input) => handleSwitchStatusBarSlot(input))
   )
 
   disposables.push(
-    orca.panels.handle('statusBar.reorder', async (input) => {
-      await readyPromise
-      const res = await reorderStatusBar(input?.codes)
-      return { ...res, snapshot: buildSnapshot() }
-    })
+    orca.panels.handle('statusBar.reorder', async (input) => handleReorderStatusBar(input))
   )
 
   disposables.push(
@@ -1110,6 +1219,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (pollTimer) {
       clearTimeout(pollTimer)
       pollTimer = null
+    }
+    if (localBridge) {
+      localBridge.closeSync()
     }
     for (const d of disposables) {
       try {
